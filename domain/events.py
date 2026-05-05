@@ -1,6 +1,7 @@
-from dataclasses import dataclass
 from enum import Enum
 from typing import ClassVar
+
+from pydantic import BaseModel
 
 from domain.domain import LLMRequest, LLMResponse, LLMStreamChunk, ToolCall, ToolCallResult, Session
 
@@ -32,81 +33,51 @@ class EventType(Enum):
 
     llm_chunk = "llm_chunk"
     before_tool_call = "before_tool_call"
-    tool_call = "tool_call"
     after_tool_call = "after_tool_call"
 
-class Event:
+class Event(BaseModel):
     event_type: ClassVar[EventType]
     session_id: str
 
-@dataclass
 class SessionStartEvent(Event):
-    session_id: str
     event_type: ClassVar[EventType] = EventType.session_start
 
-@dataclass
 class SessionCloseEvent(Event):
-    session_id: str
     event_type: ClassVar[EventType] = EventType.session_close
 
-@dataclass
 class UserPromptEvent(Event):
-    session_id: str
     event_type: ClassVar[EventType] = EventType.user_prompt
-    user_prompt:str
+    user_prompt: str
 
-@dataclass
 class TurnStartEvent(Event):
-    session_id: str
     event_type: ClassVar[EventType] = EventType.turn_start
     session: Session
 
-
-@dataclass
 class TurnEndEvent(Event):
-    session_id: str
     event_type: ClassVar[EventType] = EventType.turn_end
     session: Session
 
-@dataclass
 class LLMRequestEvent(Event):
-    session_id: str
     event_type: ClassVar[EventType] = EventType.llm_request
     llm_request: LLMRequest
 
-@dataclass
 class LLMResponseEvent(Event):
-    session_id: str
     event_type: ClassVar[EventType] = EventType.llm_response
     llm_request: LLMRequest
     llm_response: LLMResponse
 
-@dataclass
 class LLMChunkEvent(Event):
-    session_id: str
     event_type: ClassVar[EventType] = EventType.llm_chunk
     llm_request: LLMRequest
     stream_chunks: list[LLMStreamChunk]
 
-@dataclass
-class ToolCallEvent(Event):
-    session_id: str
-    event_type: ClassVar[EventType] = EventType.tool_call
-    llm_request: LLMRequest
-    llm_response: LLMResponse
-    tool_call: ToolCall
-
-@dataclass
 class BeforeToolCallEvent(Event):
-    session_id: str
     event_type: ClassVar[EventType] = EventType.before_tool_call
     llm_request: LLMRequest
     llm_response: LLMResponse
     tool_call: ToolCall
 
-@dataclass
 class AfterToolCallEvent(Event):
-    session_id: str
     event_type: ClassVar[EventType] = EventType.after_tool_call
     llm_request: LLMRequest
     llm_response: LLMResponse
