@@ -11,15 +11,16 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, List
 
 import litellm
 
-from agent.event_bus import EventBus
+from infrstructure.event_bus import EventBus
 from domain.events import LLMChunkEvent, LLMResponseEvent, LLMRequestEvent
 from domain.domain import LLMRequest, LLMResponse, LLMStreamChunk, ToolCallFunction, ToolCall
 
 logger = logging.getLogger(__name__)
+
 
 def _get_value(obj: Any, key: str, default: Any = None) -> Any:
     if obj is None:
@@ -27,6 +28,7 @@ def _get_value(obj: Any, key: str, default: Any = None) -> Any:
     if isinstance(obj, dict):
         return obj.get(key, default)
     return getattr(obj, key, default)
+
 
 class LiteLLMClient:
     """A thin LLMClient backed by ``litellm.acompletion``.
@@ -53,9 +55,8 @@ class LiteLLMClient:
         self.extra = dict(extra or {})
         self.event_bus = event_bus
 
-    async def generate(self, request: LLMRequest, session_id: str) -> LLMResponse:
+    async def generate(self, request: LLMRequest, session_id: str = "") -> LLMResponse:
         event = await self.event_bus.publish(LLMRequestEvent(session_id=session_id, llm_request=request))
-        assert isinstance(event, LLMRequestEvent)
         request = event.llm_request
 
         args = dict(self.extra)
@@ -66,7 +67,7 @@ class LiteLLMClient:
         args['stream'] = True
         args['messages'] = [message.to_message_block() for message in request.messages]
         if request.tools:
-            args["tools"] = [tool.to_block() for tool in request.tools]
+            args["tools"] = [tool.to_openai_tool_block() for tool in request.tools]
         args |= request.metadata
 
         model_response = await litellm.acompletion(**args)
@@ -77,48 +78,52 @@ class LiteLLMClient:
             choice = chunk.choices[0]
             if choice is None:
                 continue
-            delta = choice.delta
+            delta = _get_value(choice, "delta", None)
             if delta is None:
                 continue
             content = _get_value(delta, "content", "") or ""
             reasoning_content = _get_value(delta, "reasoning_content", None)
-            stream_chunk = LLMStreamChunk(chunk.id, content, chunk, reasoning_content)
+            stream_chunk = LLMStreamChunk(id=chunk.id, content=content, raw=chunk, reasoning_content=reasoning_content)
             chunk_event = LLMChunkEvent(llm_request=request, stream_chunks=[stream_chunk], session_id=session_id)
             await self.event_bus.publish(chunk_event)
 
         if not chunks:
             llm_response = LLMResponse(content="")
-            event = LLMResponseEvent(llm_request=request, llm_response=llm_response, session_id=session_id)
-            await self.event_bus.publish(event)
-            return llm_response
+            event = LLMResponseEvent(
+                llm_request=request,
+                llm_response=llm_response,
+                session_id=session_id)
+            event = await self.event_bus.publish(event)
+            return event.llm_response
 
         final_response = litellm.stream_chunk_builder(chunks, args['messages'])
         assert isinstance(final_response, litellm.ModelResponse)
         last_msg = final_response.choices[0].message
         tool_calls = []
-        raw_tool_calls = _get_value(last_msg, 'tool_calls', []) or []
+        raw_tool_calls: List[litellm.ChatCompletionMessageToolCall] = _get_value(last_msg, 'tool_calls', []) or []
         for raw_tool_call in raw_tool_calls:
-                function = _get_value(raw_tool_call, 'function', {})
-                tool_name = _get_value(function, 'name')
-                tool_arguments = _get_value(function, 'arguments', '') or ''
-                tool_id = _get_value(raw_tool_call, 'id')
-                if not tool_name or not tool_id:
-                    continue
+            function = _get_value(raw_tool_call, 'function', {})
+            tool_name = _get_value(function, 'name')
+            tool_arguments = _get_value(function, 'arguments', '') or ''
+            tool_id = _get_value(raw_tool_call, 'id')
+            if not tool_name or not tool_id:
+                continue
 
-                tool_call = ToolCall(
-                    id=tool_id,
-                    function=ToolCallFunction(tool_name, tool_arguments),
-                )
-                tool_calls.append(tool_call)
+            tool_call = ToolCall(
+                id=tool_id,
+                function=ToolCallFunction(name=tool_name, arguments=tool_arguments)
+            )
+            tool_calls.append(tool_call)
 
         llm_response = LLMResponse(content=_get_value(last_msg, 'content', '') or '',
                                    tool_calls=tool_calls,
                                    raw=final_response,
                                    model=_get_value(final_response, 'model'),
                                    reasoning_content=_get_value(last_msg, "reasoning_content"))
-        event = LLMResponseEvent(llm_request=request, llm_response=llm_response, session_id=session_id)
+        event = LLMResponseEvent(
+            llm_request=request,
+            llm_response=llm_response,
+            session_id=session_id)
 
         event = await self.event_bus.publish(event)
-        assert isinstance(event, LLMResponseEvent)
         return event.llm_response
-
