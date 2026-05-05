@@ -4,11 +4,12 @@ import asyncio
 import inspect
 from dataclasses import dataclass
 from itertools import count
-from typing import Awaitable, Callable, Dict, List, Optional, Set, TypeAlias
+from typing import Awaitable, Callable, Dict, List, Optional, Set, TypeAlias, TypeVar, cast
 
 from domain import events
 
 
+EventT = TypeVar('EventT', bound=events.Event)
 EventQueue: TypeAlias = asyncio.Queue[events.Event]
 HookResult: TypeAlias = events.Event | Awaitable[events.Event]
 HookHandler: TypeAlias = Callable[[events.Event], HookResult]
@@ -85,7 +86,7 @@ class EventBus:
         hooks.sort(key=lambda item: (item.priority, item.order))
         return hooks
 
-    async def _call_hook(self, handler: HookHandler, event: events.Event) -> events.Event:
+    async def _call_hook(self, handler: HookHandler, event: EventT) -> EventT:
         result = handler(event)
         if inspect.isawaitable(result):
             result = await result
@@ -93,9 +94,12 @@ class EventBus:
         if not isinstance(result, events.Event):
             raise TypeError('hook handler must return an Event instance')
 
-        return result
+        if not isinstance(result, type(event)):
+            raise TypeError('hook handler must return the same event type it received')
 
-    async def _apply_hooks(self, event: events.Event) -> events.Event:
+        return cast(EventT, result)
+
+    async def _apply_hooks(self, event: EventT) -> EventT:
         current_event = event
         for item in self._get_hooks(event.event_type):
             current_event = await self._call_hook(item.handler, current_event)
@@ -109,7 +113,7 @@ class EventBus:
 
         await asyncio.gather(*(queue.put(event) for queue in targets))
 
-    async def publish(self, event: events.Event) -> events.Event:
+    async def publish(self, event: EventT) -> EventT:
         event = await self._apply_hooks(event)
         await self._publish_to_listeners(event)
         return event

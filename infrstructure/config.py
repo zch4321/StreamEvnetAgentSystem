@@ -15,4 +15,11 @@ class AgentConfig:
     default_model: str
     provider: List[ProviderConfig]
     max_step: int = 100
+    default_workspace: str = "~/.agent_workspace"
+
+
+@dataclass
+class ToolConfig:
+    enabled_tools: List[str]
+    safe_mode: str = "default"
 
