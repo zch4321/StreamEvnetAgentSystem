@@ -3,7 +3,7 @@ import unittest
 from dataclasses import dataclass
 from unittest.mock import patch
 
-from agent.event_bus import EventBus
+from infrstructure.event_bus import EventBus
 from client.litellm_client import LiteLLMClient
 from domain import events
 from domain.domain import LLMRequest, Message
@@ -114,14 +114,17 @@ class LiteLLMClientTests(unittest.IsolatedAsyncioTestCase):
 		first_event = queue.get_nowait()
 		second_event = queue.get_nowait()
 		third_event = queue.get_nowait()
+		fourth_event = queue.get_nowait()
 
-		self.assertIsInstance(first_event, events.LLMChunkEvent)
+		self.assertIsInstance(first_event, events.LLMRequestEvent)
 		self.assertIsInstance(second_event, events.LLMChunkEvent)
-		self.assertIsInstance(third_event, events.LLMResponseEvent)
+		self.assertIsInstance(third_event, events.LLMChunkEvent)
+		self.assertIsInstance(fourth_event, events.LLMResponseEvent)
 		self.assertTrue(queue.empty())
 
-		self.assertEqual(first_event.stream_chunks[0].content, 'Hel')
-		self.assertEqual(second_event.stream_chunks[0].content, 'lo')
+		self.assertIs(fourth_event.llm_request, first_event.llm_request)
+		self.assertEqual(second_event.stream_chunks[0].content, 'Hel')
+		self.assertEqual(third_event.stream_chunks[0].content, 'lo')
 		self.assertEqual(response.content, 'Hello')
 		self.assertEqual(response.reasoning_content, 'think-done')
 		self.assertEqual(response.model, 'fake-model')
@@ -129,7 +132,7 @@ class LiteLLMClientTests(unittest.IsolatedAsyncioTestCase):
 		self.assertEqual(response.tool_calls[0].id, 'tool-1')
 		self.assertEqual(response.tool_calls[0].function.name, 'lookup')
 		self.assertEqual(response.tool_calls[0].function.arguments, '{}')
-		self.assertIs(third_event.llm_response, response)
+		self.assertIs(fourth_event.llm_response, response)
 
 
 if __name__ == '__main__':
