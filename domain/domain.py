@@ -1,9 +1,9 @@
 """LLM client abstraction + a tiny EchoLLM for local demos/tests."""
 
-from __future__ import annotations
-
+import copy
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Dict, List, Literal, Optional, Protocol, Union, runtime_checkable
+from typing import Any, Dict, List, Literal, Optional, Protocol, Union, runtime_checkable, Callable
+
 
 import litellm
 
@@ -12,6 +12,8 @@ import litellm
 class Session:
     messages: List[Message] = field(default_factory=list)
 
+    def copy(self):
+        return copy.deepcopy(self)
 
 @dataclass
 class ContentBlock:
@@ -40,6 +42,22 @@ class ContentBlock:
         if self.document:
             block["document"] = self.document
         return block
+
+    def copy(self):
+        return copy.copy(self)
+
+    @staticmethod
+    def from_content_block(block: Dict[str, Any]):
+        content_block = ContentBlock(
+            type=block["type"],
+            text=block.get("text", None),
+            image_url=block.get("image_url", None),
+            input_audio=block.get("input_audio", None),
+            video_url=block.get("video_url", None),
+            file=block.get("file", None),
+            document=block.get("document", None),
+        )
+        return content_block
 
 
 @dataclass
@@ -71,6 +89,29 @@ class Message:
 
         return payload
 
+    def copy(self):
+        if isinstance(self.content, list):
+            return copy.deepcopy(self)
+        else:
+            return copy.copy(self)
+
+
+    @staticmethod
+    def from_block(payload: Dict[str, Any]):
+        if isinstance(payload["content"], list):
+            content = [ContentBlock.from_content_block(item) for item in payload["content"]]
+        else:
+            content = payload["content"]
+        msg = Message(
+            role=payload["role"],
+            content=content,
+            name=payload.get("name", None),
+            function_call=payload.get("function_call", None),
+            tool_call_id=payload.get("tool_call_id", None),
+            reasoning_content=payload.get("reasoning_content", None),
+        )
+        return msg
+
 
 @dataclass
 class ChatCompletionMessage(Message):
@@ -96,7 +137,7 @@ class ToolCallFunction:
 @dataclass
 class Tool:
     function: FunctionTool
-    type: str = "function",
+    type: str = "function"
 
     def to_block(self):
         block = {

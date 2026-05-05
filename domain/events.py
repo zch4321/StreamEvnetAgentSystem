@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import ClassVar
 
-from domain.domain import LLMRequest, LLMResponse, LLMStreamChunk, ToolCall, ToolCallResult
+from domain.domain import LLMRequest, LLMResponse, LLMStreamChunk, ToolCall, ToolCallResult, Session
 
 class EventType(Enum):
     """
@@ -59,15 +59,14 @@ class UserPromptEvent(Event):
 class TurnStartEvent(Event):
     session_id: str
     event_type: ClassVar[EventType] = EventType.turn_start
-    llm_request: LLMRequest
+    session: Session
 
 
 @dataclass
 class TurnEndEvent(Event):
     session_id: str
     event_type: ClassVar[EventType] = EventType.turn_end
-    llm_request: LLMRequest
-    llm_response: LLMResponse
+    session: Session
 
 @dataclass
 class LLMRequestEvent(Event):
