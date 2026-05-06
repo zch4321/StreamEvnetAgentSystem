@@ -3,8 +3,9 @@ import logging
 import unittest
 
 from client import litellm_client
-from infrstructure.config import AgentConfig, ProviderConfig, SystemConfig, ToolConfig
+from infrstructure.config import AgentConfig, EventLoggingConfig, LoggingConfig, ProviderConfig, SystemConfig, ToolConfig
 from infrstructure.event_bus import EventBus
+from infrstructure.logger import configure_logging
 from agent.agent import Agent
 from interceptor.event_logger import log_all_event
 from interceptor.interceptor import system_prompt_interceptor
@@ -24,14 +25,21 @@ def register_tools(tool_manager: tool_manager.ToolManager):
 class SimpleTaskTest(unittest.IsolatedAsyncioTestCase):
     async def test_summary_project(self):
         bus = EventBus()
-        logging.basicConfig(level=logging.INFO)
+        configure_logging(level=logging.INFO)
         session_id = "test_session"
         system_config = SystemConfig(
             system_workspace="test_workspace",
-            system_prompt_file_name="system_prompt.md"
+            system_prompt_file_name="system_prompt.md",
+            logging=LoggingConfig(
+                level="INFO",
+                event=EventLoggingConfig(
+                    event_enabled={"llm_chunk": False},
+                ),
+            ),
         )
         system_prompt_interceptor(bus, system_config)
-        handle = log_all_event(bus)
+        configure_logging(system_config.logging)
+        handle = log_all_event(bus, config=system_config.logging.event)
 
         try:
             session = await create_session(
