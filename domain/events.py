@@ -41,9 +41,11 @@ class Event(BaseModel):
 
 class SessionStartEvent(Event):
     event_type: ClassVar[EventType] = EventType.session_start
+    session: Session
 
 class SessionCloseEvent(Event):
     event_type: ClassVar[EventType] = EventType.session_close
+    session: Session
 
 class UserPromptEvent(Event):
     event_type: ClassVar[EventType] = EventType.user_prompt
