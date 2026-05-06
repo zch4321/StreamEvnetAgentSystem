@@ -45,7 +45,10 @@ class Message(BaseModel):
 
 
 class Session(BaseModel):
+    id: str
     messages: List[Message] = Field(default_factory=list)
+    workspace: str
+    env: Dict[str, Any] = Field(default_factory=dict)
 
 
 class ChatCompletionMessage(Message):
@@ -69,6 +72,12 @@ class ToolCall(BaseModel):
 class ToolCallResult(BaseModel):
     tool_id: str
     content: str
+
+
+class ToolCallContext(BaseModel):
+    session_id: str
+    workspace: str
+    env: Dict[str, Any] = Field(default_factory=dict)
 
 
 # ── Tool（扁平化，去掉 FunctionTool / FunctionCallParameters 等中间层） ──

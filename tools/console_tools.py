@@ -10,6 +10,8 @@ from typing import Optional
 
 from pydantic import BaseModel
 
+from domain.domain import ToolCallContext
+
 default_shell = "powershell.exe" if os.name == "nt" else "/bin/bash"
 
 
@@ -88,11 +90,24 @@ class TerminateProcessResult(BaseModel):
     error: Optional[str] = None
 
 
-def _normalize_cwd(cwd: Optional[str]) -> str:
-    resolved = os.getcwd() if cwd is None else os.path.abspath(os.path.expanduser(cwd))
+def _normalize_cwd(cwd: Optional[str], workspace: Optional[str] = None) -> str:
+    if cwd is None:
+        resolved = os.getcwd() if workspace is None else os.path.abspath(os.path.expanduser(workspace))
+    else:
+        expanded = os.path.expanduser(cwd)
+        if workspace is not None and not os.path.isabs(expanded):
+            resolved = os.path.abspath(os.path.join(os.path.expanduser(workspace), expanded))
+        else:
+            resolved = os.path.abspath(expanded)
     if not os.path.isdir(resolved):
         raise NotADirectoryError(f"cwd does not exist or is not a directory: {resolved}")
     return resolved
+
+
+def _workspace_from_context(tool_call_context: Optional[ToolCallContext]) -> Optional[str]:
+    if tool_call_context is None:
+        return None
+    return tool_call_context.workspace
 
 
 def _build_shell_command(shell: str, command: str) -> list[str]:
@@ -183,17 +198,25 @@ def execute_command(
         command:str,
         shell: str = default_shell,
         cwd: Optional[str] = None,
-        reason: Optional[str] = None
+        reason: Optional[str] = None,
+        *,
+        _tool_call_context: Optional[ToolCallContext] = None,
 ) -> ExecuteCommandResult:
-    """
-    启动一条命令并立即返回进程信息。
+    """Start a command as a managed background process and return its metadata.
+
+    Args:
+        command: Shell command to execute.
+        shell: Shell executable used to run the command.
+        cwd: Working directory for the new process. Defaults to the current directory.
+        reason: Optional human-readable reason for starting the command.
 
     命令的 stdout/stderr 会被后台线程持续收集；调用方通过
     `read_process_output` 增量读取输出，通过 `send_input_to_process`
     向 stdin 写入交互输入。
     """
+    workspace = _workspace_from_context(_tool_call_context)
     try:
-        resolved_cwd = _normalize_cwd(cwd)
+        resolved_cwd = _normalize_cwd(cwd, workspace=workspace)
         process = subprocess.Popen(
             _build_shell_command(shell, command),
             cwd=resolved_cwd,
@@ -211,7 +234,7 @@ def execute_command(
             process_id=None,
             command=command,
             shell=shell,
-            cwd=os.path.abspath(os.path.expanduser(cwd)) if cwd is not None else os.getcwd(),
+            cwd=_normalize_cwd(cwd, workspace=workspace) if cwd is not None or workspace is not None else os.getcwd(),
             running=False,
             reason=reason,
             error=str(exc),
@@ -242,8 +265,11 @@ def read_process_output(
         process_id: int,
         wait_timeout: Optional[float] = None,
 ) -> ReadProcessOutputResult:
-    """
-    增量读取进程输出。
+    """Read incremental stdout and stderr from a managed process.
+
+    Args:
+        process_id: Identifier returned by `execute_command`.
+        wait_timeout: Maximum seconds to wait for more output before returning.
 
     - 只返回自上一次调用以来新增的 stdout/stderr。
     - `wait_timeout` 表示最多等待多久以获得更多输出或等进程结束。
@@ -312,8 +338,11 @@ def send_input_to_process(
         process_id: int,
         input_str: str,
 ) -> SendInputResult:
-    """
-    向进程 stdin 写入输入内容。
+    """Send input text to the stdin of a managed process.
+
+    Args:
+        process_id: Identifier returned by `execute_command`.
+        input_str: Text to write to the process stdin.
 
     调用方需要自行决定是否附带换行，例如对 `[Y/n]` 一般应传入 `"Y\n"`。
     """
@@ -342,8 +371,10 @@ def send_input_to_process(
 def terminate_process(
         process_id: int,
 ) -> TerminateProcessResult:
-    """
-    终止正在执行的命令。
+    """Terminate a managed process, escalating to kill if needed.
+
+    Args:
+        process_id: Identifier returned by `execute_command`.
 
     先尝试温和终止；若短时间内未退出，则升级为 kill。
     """

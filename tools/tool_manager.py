@@ -1,13 +1,16 @@
+import inspect
 from typing import Callable, Any, List, Dict, Optional
 
 from infrstructure.config import ToolConfig
-from domain.domain import Tool
+from domain.domain import Tool, ToolCallContext
+from tools.tool_schema import build_tool_from_callable
 
 class ToolBinding:
-    def __init__(self, name:str, definition:Tool, handler:Callable[[Dict[str, Any]], Any]):
+    def __init__(self, name:str, definition:Tool, handler:Callable[..., Any]):
         self.name = name
         self.definition = definition
         self.handler = handler
+        self.accepts_tool_call_context = "_tool_call_context" in inspect.signature(handler).parameters
 
 
 class ToolManager:
@@ -17,9 +20,11 @@ class ToolManager:
 
     def add_function_tool(
             self,
-            handler: Callable[[Dict[str, Any]], Any],
-            tool: Tool
+            handler: Callable[..., Any],
+            tool: Optional[Tool] = None
     ):
+        if tool is None:
+            tool = build_tool_from_callable(handler)
         tool_name = tool.name
         self.function_tools[tool_name] = ToolBinding(tool_name, tool, handler)
 
@@ -32,9 +37,16 @@ class ToolManager:
             tools.append(tool)
         return tools
 
-    def call_function_tool(self, tool_name, args: Dict[str, Any]):
-        handler = self.function_tools[tool_name].handler
-        return handler(**args)
+    def call_function_tool(
+            self,
+            tool_name: str,
+            args: Dict[str, Any],
+            tool_call_context: Optional[ToolCallContext] = None,
+    ):
+        binding = self.function_tools[tool_name]
+        if binding.accepts_tool_call_context and tool_call_context is not None:
+            return binding.handler(**args, _tool_call_context=tool_call_context)
+        return binding.handler(**args)
 
 def register_internal_tools():
     pass

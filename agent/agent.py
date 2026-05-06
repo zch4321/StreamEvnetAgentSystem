@@ -4,7 +4,7 @@ from typing import List
 from client.litellm_client import LiteLLMClient
 from infrstructure.config import AgentConfig
 from domain import domain, events
-from domain.domain import LLMRequest
+from domain.domain import LLMRequest, ToolCallContext
 from infrstructure.event_bus import EventBus
 from tools.tool_manager import ToolManager
 
@@ -118,7 +118,16 @@ class Agent:
 
                     tool_call_name = tool_call.function.name
                     arguments = json.loads(tool_call.function.arguments)
-                    result = self.tool_manager.call_function_tool(tool_call_name, arguments)
+                    tool_call_context = ToolCallContext(
+                        session_id=self.session_id,
+                        workspace=self.session.workspace,
+                        env=self.session.env,
+                    )
+                    result = self.tool_manager.call_function_tool(
+                        tool_call_name,
+                        arguments,
+                        tool_call_context=tool_call_context,
+                    )
                     tool_result = domain.ToolCallResult(
                         tool_id=tool_call.id,
                         content=self._serialize_tool_result(result)
@@ -142,3 +151,4 @@ class Agent:
         finally:
             if run_token == self._run_token:
                 self.running = False
+        return self.session

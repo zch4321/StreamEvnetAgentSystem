@@ -6,6 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
+from domain.domain import ToolCallContext
 from tools.console_tools import (
     execute_command,
     read_process_output,
@@ -157,6 +158,42 @@ class ConsoleToolsTests(unittest.TestCase):
 
         self.assertFalse(result.ok)
         self.assertIn('unknown process_id', result.error or '')
+
+    def test_execute_command_resolves_relative_cwd_against_workspace(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            workspace = root / 'workspace'
+            nested = workspace / 'nested'
+            nested.mkdir(parents=True)
+            script = self._make_script(
+                nested,
+                'cwd_script.py',
+                '''
+                import os
+
+                print(os.getcwd(), flush=True)
+                ''',
+            )
+
+            started = execute_command(
+                _python_command(script),
+                cwd='nested',
+                _tool_call_context=ToolCallContext(session_id='s1', workspace=str(workspace)),
+                reason='test workspace cwd',
+            )
+
+            self.assertTrue(started.ok)
+            self.assertEqual(started.cwd, str(nested))
+
+            try:
+                result, snapshots = self._read_until(
+                    started.process_id,
+                    lambda current, seen: any(snapshot.stdout.strip() for snapshot in seen),
+                )
+                combined_stdout = ''.join(snapshot.stdout for snapshot in snapshots).strip()
+                self.assertTrue(os.path.samefile(combined_stdout, str(nested)))
+            finally:
+                terminate_process(started.process_id)
 
 
 if __name__ == '__main__':
