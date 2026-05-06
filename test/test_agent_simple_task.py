@@ -21,7 +21,7 @@ def register_tools(tool_manager: tool_manager.ToolManager):
     tool_manager.add_function_tool(file_tools.list_files)
     return ["read_file", "patch_file", "delete_file", "insert_file", "list_files"]
 
-# @unittest.skip("integration test requires a live model endpoint and is not run in the default unit-test suite")
+@unittest.skip("integration test requires a live model endpoint and is not run in the default unit-test suite")
 class SimpleTaskTest(unittest.IsolatedAsyncioTestCase):
     async def test_summary_project(self):
         bus = EventBus()

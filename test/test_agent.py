@@ -69,7 +69,7 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         agent = Agent(
             session_id='session-1',
             event_bus=bus,
-            session=Session(),
+            session=Session(id="test_session", workspace="test_workspace"),
             client=client,
             enabled_tools_name=['ping'],
             agent_config=config,
