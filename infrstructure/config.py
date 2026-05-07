@@ -176,12 +176,11 @@ class MemoryConfig(BaseModel):
     embedding_provider: ProviderConfig | None = None
 
     default_top_tags: Dict[str, str] = Field(default_factory=lambda: {
-        "用户信息": "与用户与用户背景相关的信息，如用户偏好，用户生活状态，用户的身体状态",
+        "用户偏好": "用户长期稳定的表达、格式、交互和工作偏好。",
         "项目上下文": "当前或历史项目的背景、目录、模块、约定和运行环境。",
         "技术约束": "技术栈、依赖版本、平台限制、兼容性要求和不可违反的工程约束。",
         "历史决策": "已经讨论并形成结论的设计选择、取舍和原因。",
         "长期任务": "跨多轮或跨会话持续推进的目标、待办和阶段性状态。",
-        "错误": "agent曾经犯过的错，错误背景，原因，解决办法，经验"
     })
     max_top_tags: int = 20
     max_sub_tags_per_top_tag: int = 50
