@@ -134,6 +134,38 @@ class LiteLLMClientTests(unittest.IsolatedAsyncioTestCase):
 		self.assertEqual(response.tool_calls[0].function.arguments, '{}')
 		self.assertIs(fourth_event.llm_response, response)
 
+	async def test_generate_omits_empty_tool_calls_from_messages(self):
+		bus = EventBus()
+		client = LiteLLMClient(event_bus=bus, model='test-model')
+		request = LLMRequest(messages=[
+			Message(role='assistant', content='previous answer', tool_calls=[]),
+			Message(role='user', content='follow up'),
+		])
+
+		stream = FakeCustomStreamWrapper([
+			FakeChunk(id='chunk-1', choices=[FakeChoice(delta=FakeDelta(content='OK'))]),
+		])
+		final_response = FakeModelResponse(
+			choices=[FakeFinalChoice(message=FakeMessage(content='OK', tool_calls=[]))],
+			model='fake-model',
+		)
+
+		async def fake_acompletion(**kwargs):
+			self.assertEqual(kwargs['messages'], [
+				{'role': 'assistant', 'content': 'previous answer'},
+				{'role': 'user', 'content': 'follow up'},
+			])
+			return stream
+
+		with patch('client.litellm_client.litellm.acompletion', new=fake_acompletion), \
+				 patch('client.litellm_client.litellm.CustomStreamWrapper', new=FakeCustomStreamWrapper), \
+				 patch('client.litellm_client.litellm.ModelResponse', new=FakeModelResponse), \
+				 patch('client.litellm_client.litellm.stream_chunk_builder', return_value=final_response):
+			response = await client.generate(request)
+
+		self.assertEqual(response.content, 'OK')
+		self.assertEqual(response.tool_calls, [])
+
 
 if __name__ == '__main__':
 	unittest.main()

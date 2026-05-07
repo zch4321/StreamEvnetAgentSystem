@@ -37,7 +37,10 @@ class Message(BaseModel):
 
 
     def to_message_block(self) -> Dict[str, Any]:
-        return self.model_dump(exclude_none=True)
+        payload = self.model_dump(exclude_none=True)
+        if not payload.get("tool_calls"):
+            payload.pop("tool_calls", None)
+        return payload
 
     @staticmethod
     def from_block(payload: Dict[str, Any]) -> Message:

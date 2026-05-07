@@ -102,7 +102,7 @@ class Agent:
                 new_msg = domain.Message(
                     role="assistant",
                     content=response.content,
-                    tool_calls=response.tool_calls,
+                    tool_calls=response.tool_calls or None,
                     reasoning_content=response.reasoning_content
                 )
                 self.session.messages.append(new_msg)
