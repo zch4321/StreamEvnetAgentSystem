@@ -1,6 +1,8 @@
 import asyncio
 import logging
+import os
 import unittest
+from pathlib import Path
 
 from client import litellm_client
 from infrstructure.config import AgentConfig, EventLoggingConfig, LoggingConfig, ProviderConfig, SystemConfig, ToolConfig
@@ -13,6 +15,21 @@ from tools import tool_manager, file_tools
 from agent.runtime import create_session
 
 
+def _load_dotenv() -> None:
+    env_path = Path(__file__).resolve().parents[1] / ".env"
+    if not env_path.exists():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_dotenv()
+
+
 def register_tools(tool_manager: tool_manager.ToolManager):
     tool_manager.add_function_tool(file_tools.read_file)
     tool_manager.add_function_tool(file_tools.patch_file)
@@ -21,7 +38,7 @@ def register_tools(tool_manager: tool_manager.ToolManager):
     tool_manager.add_function_tool(file_tools.list_files)
     return ["read_file", "patch_file", "delete_file", "insert_file", "list_files"]
 
-@unittest.skip("integration test requires a live model endpoint and is not run in the default unit-test suite")
+@unittest.skipUnless(os.getenv("RUN_LIVE_LLM_TESTS") == "1", "integration test requires RUN_LIVE_LLM_TESTS=1")
 class SimpleTaskTest(unittest.IsolatedAsyncioTestCase):
     async def test_summary_project(self):
         bus = EventBus()
@@ -52,8 +69,8 @@ class SimpleTaskTest(unittest.IsolatedAsyncioTestCase):
             client = litellm_client.LiteLLMClient(
                 bus,
                 model="deepseek/deepseek-v4-flash",
-                api_key="sk-ed123dda7d73450fa1f0abbbfea62290", # 测试apikey，有效期1天
-                base_url="https://api.deepseek.com/chat/completions"
+                api_key=os.getenv("DEEPSEEK_API_KEY"),
+                base_url=os.getenv("DEEPSEEK_API_BASE")
             )
             agent_config = AgentConfig(
                 default_provider=ProviderConfig(base_url="", api_key="", models=[]),

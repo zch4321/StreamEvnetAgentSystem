@@ -1,5 +1,5 @@
 import logging
-from typing import Any, List
+from typing import Any, List, Dict
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -163,3 +163,44 @@ class SystemConfig(BaseModel):
     system_workspace: str = "~/.agent_system"
     system_prompt_file_name: str = "system_prompt.md"
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
+
+class MemoryConfig(BaseModel):
+    enabled: bool = True
+    rag_recall: bool = True
+    rag_recall_top_k: int = 5
+    llm_memory_manage: bool = True
+    memory_manage_model: str | None = None
+    memory_manage_provider: ProviderConfig | None = None
+    vector_store_enabled: bool = False
+    embedding_model: str | None = None
+    embedding_provider: ProviderConfig | None = None
+
+    default_top_tags: Dict[str, str] = Field(default_factory=lambda: {
+        "用户偏好": "用户长期稳定的表达、格式、交互和工作偏好。",
+        "项目上下文": "当前或历史项目的背景、目录、模块、约定和运行环境。",
+        "技术约束": "技术栈、依赖版本、平台限制、兼容性要求和不可违反的工程约束。",
+        "历史决策": "已经讨论并形成结论的设计选择、取舍和原因。",
+        "长期任务": "跨多轮或跨会话持续推进的目标、待办和阶段性状态。",
+    })
+    max_top_tags: int = 20
+    max_sub_tags_per_top_tag: int = 50
+    max_tag_description_length: int = 500
+    max_memory_summary_length: int = 1000
+    max_recall_items: int = 5
+    max_recall_token_budget: int = 1000
+    allow_top_tag_creation: bool = False
+    allow_sub_tag_creation: bool = True
+    memory_write_queue_size: int = 100
+    memory_write_retry_times: int = 3
+    memory_write_batch_size: int = 20
+    memory_flush_on_session_close: bool = True
+
+
+class Config(BaseModel):
+    event_logging_config: EventLoggingConfig = Field(default_factory=EventLoggingConfig)
+    logging_config: LoggingConfig = Field(default_factory=LoggingConfig)
+    providers_config: Dict[str, ProviderConfig] = Field(default_factory=dict)
+    agents_config: Dict[str, AgentConfig] = Field(default_factory=dict)
+    tool_config: ToolConfig = Field(default_factory=ToolConfig)
+    system_config: SystemConfig = Field(default_factory=SystemConfig)
+    memory_config: MemoryConfig = Field(default_factory=MemoryConfig)
