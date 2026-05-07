@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 import unittest
@@ -91,6 +92,6 @@ class SimpleTaskTest(unittest.IsolatedAsyncioTestCase):
             prompt = "请总结 das_analyze 项目"
             await agent.prompt(prompt)
             await asyncio.sleep(0.05)
-            print(agent.session.messages)
+            print(json.dumps([message.model_dump() for message in agent.session.messages], ensure_ascii=True, default=str))
         finally:
             await handle.stop()
