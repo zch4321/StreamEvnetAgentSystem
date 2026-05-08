@@ -344,8 +344,8 @@ await service.start_worker()
 典型流程：
 
 ```python
-from agent.agent import Agent
-from agent.runtime import create_session
+from agent.agent_runtime import AgentRuntime
+from agent.session_service import create_session
 from client.litellm_client import LiteLLMClient
 from infrstructure.config import AgentConfig, MemoryConfig, ProviderConfig, ToolConfig
 from infrstructure.event_bus import EventBus
@@ -359,31 +359,31 @@ main_client = LiteLLMClient(main_bus, model="deepseek/deepseek-v4-flash", api_ke
 memory_client = LiteLLMClient(memory_bus, model="deepseek/deepseek-v4-flash", api_key="...", base_url="...")
 
 memory_service = build_memory_service(
-    memory_config=MemoryConfig(
-        llm_memory_manage=True,
-        rag_recall=True,
-        memory_manage_model="deepseek/deepseek-v4-flash",
-    ),
-    db_path="memory_workspace/memory.sqlite3",
-    llm_client=memory_client,
+   memory_config=MemoryConfig(
+      llm_memory_manage=True,
+      rag_recall=True,
+      memory_manage_model="deepseek/deepseek-v4-flash",
+   ),
+   db_path="memory_workspace/memory.sqlite3",
+   llm_client=memory_client,
 )
 attach_memory_to_bus(main_bus, memory_service)
 await memory_service.start_worker()
 
 session = await create_session(workspace="test_workspace", bus=main_bus, session_id="demo-session")
-agent = Agent(
-    session_id=session.id,
-    event_bus=main_bus,
-    session=session,
-    client=main_client,
-    enabled_tools_name=[],
-    agent_config=AgentConfig(
-        default_provider=ProviderConfig(base_url="", api_key="", models=[]),
-        default_model="deepseek/deepseek-v4-flash",
-        provider=[],
-        max_step=2,
-    ),
-    tool_manager=ToolManager(ToolConfig(enabled_tools=[])),
+agent = AgentRuntime(
+   session_id=session.id,
+   event_bus=main_bus,
+   session=session,
+   client=main_client,
+   enabled_tools_name=[],
+   agent_config=AgentConfig(
+      provider=ProviderConfig(base_url="", api_key="", models=[]),
+      model="deepseek/deepseek-v4-flash",
+      provider=[],
+      max_step=2,
+   ),
+   tool_manager=ToolManager(ToolConfig(enabled_tools=[])),
 )
 
 session = await agent.prompt("请记住：我喜欢简短回答。")
