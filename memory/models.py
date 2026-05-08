@@ -69,7 +69,7 @@ class SubTagProposal(BaseModel):
 
 
 class MemoryWriteDecision(BaseModel):
-    """Structured decision returned by the LLM-driven memory agent."""
+    """Structured decision returned by the LLM-driven memory policy."""
 
     should_save: bool = False
     action: Literal["create", "update", "supersede", "skip"] = "create"
@@ -85,7 +85,7 @@ class MemoryWriteDecision(BaseModel):
 
 
 class RecallDecision(BaseModel):
-    """Structured recall gate decision returned by the LLM-driven memory agent."""
+    """Structured recall gate decision returned by the LLM-driven memory policy."""
 
     should_recall: bool = False
     top_tags: list[str] = Field(default_factory=list)
@@ -116,3 +116,4 @@ class RecallResult(BaseModel):
     memories: list[MemoryEntry] = Field(default_factory=list)
     scores: dict[str, float] = Field(default_factory=dict)
     decision: RecallDecision | None = None
+

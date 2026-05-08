@@ -1,21 +1,19 @@
-"""End-to-end live LLM integration test for the V1 memory pipeline.
+"""End-to-end live LLM integration test for the current memory module.
 
-Stage 4 of the V1 plan: exercise the full path described in
-``memory/README.md`` against the real DeepSeek model:
+This test exercises the recommended public integration flow described in
+``memory/README.md`` against a real DeepSeek model:
 
-1. Build an :class:`EventBus` and attach the event logger.
-2. Construct a :class:`MemoryService` backed by a real
-   :class:`SqliteBackend` and a :class:`MemoryAgent` driven by the live
-   :class:`LiteLLMClient`.
-3. Wire the service into the bus via :func:`register_memory_hooks` and
-   start the background memory write worker.
-4. Run two turns through the main :class:`Agent`:
+1. Build a dedicated memory ``LiteLLMClient`` on an isolated memory bus.
+2. Construct ``MemoryService`` via ``build_memory_service(...)``.
+3. Attach memory hooks via ``attach_memory_to_bus(...)``.
+4. Start the background memory write worker.
+5. Run two turns through the main ``Agent``:
 
-   - Turn 1: user discloses a chronic health condition; ``turn_end``
-     enqueues a write task and the worker persists the memory.
-   - Turn 2: user asks about prior health issues; ``turn_start`` triggers
-     the LLM-gated recall, injects a weak-semantic ``system`` message,
-     and the assistant answer references the prior disclosure.
+   - Turn 1: the user discloses a chronic condition; ``turn_end`` enqueues
+     a write task and the worker persists the memory.
+   - Turn 2: the user asks about prior health issues; ``turn_start`` triggers
+     the LLM-gated recall, injects a weak-semantic ``system`` message, and the
+     assistant answer references the prior disclosure.
 
 The test is gated by ``RUN_LIVE_LLM_TESTS=1`` and additionally requires
 ``DEEPSEEK_API_KEY`` / ``DEEPSEEK_API_BASE`` from ``.env``.
@@ -45,9 +43,7 @@ from infrstructure.config import (
 from infrstructure.event_bus import EventBus
 from infrstructure.logger import configure_logging
 from interceptor.event_logger import log_all_event, EventLoggerHandle
-from memory.agent import MemoryAgent
-from memory.backend import SqliteBackend
-from memory.integration import register_memory_hooks
+from memory.bootstrap import attach_memory_to_bus, build_memory_service
 from memory.service import MemoryService
 from tools.tool_manager import ToolManager
 
@@ -201,12 +197,12 @@ class MemoryRealLLMIntegrationTest(unittest.IsolatedAsyncioTestCase):
         )
 
     def _build_memory_service(self, memory_bus: EventBus) -> MemoryService:
-        # self._tempdir = tempfile.TemporaryDirectory()
-        db_path = str(Path("memory_workspace") / "memory.sqlite3")
+        self._tempdir = tempfile.TemporaryDirectory()
+        db_path = str(Path(self._tempdir.name) / "memory.sqlite3")
 
         # Merge default top tags with the health-info slot expected by the test.
         default_tags = dict(MemoryConfig().default_top_tags)
-        # default_tags[HEALTH_TAG] = HEALTH_TAG_DESCRIPTION
+        default_tags[HEALTH_TAG] = HEALTH_TAG_DESCRIPTION
         memory_config = MemoryConfig(
             default_top_tags=default_tags,
             llm_memory_manage=True,
@@ -216,12 +212,14 @@ class MemoryRealLLMIntegrationTest(unittest.IsolatedAsyncioTestCase):
             max_recall_token_budget=500,
         )
 
-        backend = SqliteBackend(db_path, memory_config)
         # MemoryAgent uses its own dedicated bus to keep memory-LLM events
         # isolated from the main agent's event stream.
         memory_llm_client = self._build_client(memory_bus)
-        memory_agent = MemoryAgent(memory_llm_client, memory_config, model=MODEL_NAME)
-        return MemoryService(backend, memory_config, agent=memory_agent)
+        return build_memory_service(
+            memory_config=memory_config,
+            db_path=db_path,
+            llm_client=memory_llm_client,
+        )
 
     def _build_main_agent(self, bus: EventBus, session, client: LiteLLMClient) -> Agent:
         return Agent(
@@ -274,7 +272,7 @@ class MemoryRealLLMIntegrationTest(unittest.IsolatedAsyncioTestCase):
 
         service = self._build_memory_service(memory_bus)
         self.service = service
-        self.memory_handle = register_memory_hooks(main_bus, service)
+        self.memory_handle = attach_memory_to_bus(main_bus, service)
         await service.start_worker()
 
         main_client = self._build_client(main_bus)

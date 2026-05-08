@@ -3,9 +3,9 @@ import tempfile
 import unittest
 
 from infrstructure.config import MemoryConfig
-from memory.backend import SqliteBackend
-from memory.domain import MemoryEntry, MemoryWriteTask
+from memory.models import MemoryEntry, MemoryWriteTask
 from memory.service import MemoryService
+from memory.sqlite_repository import SqliteMemoryRepository
 
 
 class MemoryV1Tests(unittest.TestCase):
@@ -14,7 +14,7 @@ class MemoryV1Tests(unittest.TestCase):
         self.addCleanup(temp_dir.cleanup)
         db_path = os.path.join(temp_dir.name, "memory.sqlite3")
         config = MemoryConfig(**config_overrides)
-        backend = SqliteBackend(db_path, config)
+        backend = SqliteMemoryRepository(db_path, config)
         return MemoryService(backend, config)
 
     def test_backend_seeds_default_top_tags_and_persists_memory(self):

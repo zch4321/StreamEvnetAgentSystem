@@ -1,335 +1,596 @@
-## LLM 驱动的 Memory 管理设计
+# Memory 模块说明
 
-本文档描述 `memory/` 子系统的目标设计，不代表当前目录下代码已经全部实现完成。当前仓库的主干架构是事件驱动的 Agent 系统，因此 Memory 也应优先通过事件总线接入，而不是侵入主对话循环。
+`memory/` 现在已经从“单文件集中实现”重构为一组职责更清晰的模块。
 
----
+这份文档不再描述未来设计草案，而是说明：
 
-## 1. 设计目标
-
-Memory 子系统的目标不是“保存所有历史对话”，而是将对后续任务持续有帮助的信息沉淀为结构化记忆，并在合适时机召回给主 Agent。
-
-核心目标：
-
-1. **低侵入接入主 Agent**：尽量通过事件总线与后台 worker 实现，不阻塞主对话。
-2. **结构化管理**：通过 `top_tag` / `sub_tag` / `summary` / `content` 组织记忆，而不是只存一段原始文本。
-3. **可控召回**：召回时先粗筛，再精排，避免把无关历史塞满上下文。
-4. **可治理**：标签数量、描述长度、召回预算、去重与更新规则都要可配置。
-5. **兼容当前仓库架构**：遵循 `turn_start` / `turn_end` / `session_close` 等生命周期事件。
-
-非目标：
-
-1. 不追求把所有对话原文永久存档为 memory。
-2. 不在 V1 中追求完全自治的标签体系扩张。
-3. 不要求主 Agent 每轮都显式走一次 memory 工具调用链。
+1. 这个模块现在包含什么；
+2. 推荐从哪些入口接入；
+3. 在主 Agent 中如何挂载；
+4. 如何接入真实 LLM；
+5. 如何运行和理解现有测试。
 
 ---
 
-## 2. 与当前仓库的集成原则
+## 1. 模块定位
 
-当前仓库的重要生命周期如下：
+`memory/` 是主 Agent 系统的长期记忆子系统。
 
-- `session_start`：会话创建
-- `turn_start`：单轮开始
-- `llm_request` / `llm_chunk` / `llm_response`：模型请求与流式响应
-- `before_tool_call` / `after_tool_call`：工具调用前后
-- `turn_end`：单轮结束
-- `session_close`：会话结束（预期由前端触发）
+它的职责是：
 
-Memory 子系统应遵循以下接入原则：
+1. 从对话中提取值得长期保留的信息；
+2. 将这些信息按 `top_tag` / `sub_tags` / `summary` / `content` 结构化存储；
+3. 在后续合适的时机召回相关记忆；
+4. 通过弱语义 `system` message 的方式，把召回内容注入给主 Agent；
+5. 尽量通过事件总线接入主流程，而不是侵入 `Agent.prompt()` 主循环。
 
-1. **召回**主要挂在 `turn_start`。
-2. **自动写入**主要挂在 `turn_end`。
-3. `session_close` 只作为 **flush / 补漏 / 收尾** 的补充触发器，不能作为唯一入口。
-4. 主 Agent 暴露的 `add_memory` 工具只负责 **异步入队**，不在前台阻塞等待真正的记忆分析与写库完成。
+当前实现遵循以下运行策略：
 
----
-
-## 3. 数据模型
-
-### 3.1 基础结构
-
-`MemoryEntry` 是记忆的基本单位。
-
-建议结构：
-
-1. `id`：记忆唯一标识。
-2. `top_tag`：主标签，用于高层分类与召回路由。
-3. `sub_tags`：子标签列表，用于细粒度组织。
-4. `content`：真正召回给主 Agent 的内容。
-5. `summary`：供 memory agent 做筛选、更新、打分时使用的摘要。
-6. `timestamp`：创建时间。
-7. `update_timestamp`：最近更新时间。
-
-建议后续补充字段：
-
-- `source_session_id`：来源会话
-- `source_turn_range` 或来源摘要：便于追踪生成来源
-- `status`：如 `active` / `archived` / `superseded`
-- `confidence`：置信度
-- `importance`：重要度
-- `dedupe_key`：用于去重与幂等处理
-
-### 3.2 标签结构
-
-#### `TopTag`
-
-主标签是高层分类，例如：
-
-- 用户偏好
-- 项目上下文
-- 技术约束
-- 历史决策
-- 长期任务
-
-`top_tag` 的名称与描述会被注入 memory agent 的上下文，因此：
-
-- 总量必须受限
-- 描述长度必须受限
-- V1 默认不建议让 LLM 自由新增
-
-#### `SubTag`
-
-子标签挂在某个 `top_tag` 下，用于局部分类与召回细分。
-
-`sub_tag` 也会被注入 memory agent 的上下文，因此：
-
-- 每个 `top_tag` 下的数量需要限制
-- 描述长度建议限制
-- V1 可以允许 LLM 提议新增，但必须经过系统校验后再写入
+- `turn_start`：自动 recall；
+- `turn_end`：自动 enqueue write；
+- `session_close`：按配置 flush；
+- 显式工具 `add_memory`：只入队，不阻塞；
+- LLM 不可用或关闭时：自动降级到规则路径。
 
 ---
 
-## 4. 标签治理策略
+## 2. 当前目录结构
 
-### 4.1 V1 默认策略
+```text
+memory/
+    __init__.py
+    README.md
 
-1. **`top_tag` 固定集合**：由产品或开发者预设，不允许 LLM 直接自由创建。
-2. **`sub_tag` 允许提议新增**：但只是“候选新增”，不是直接入库。
-3. 新增 `sub_tag` 前必须做：
-   - 重名检查
-   - 相似标签检查
-   - 长度检查
-   - 所属 `top_tag` 下数量上限检查
-4. Memory agent 应优先复用已有标签，而不是每次新建。
-
-### 4.2 为什么不能只靠提示词约束 LLM
-
-即使上下文中提供了现有标签及描述，LLM 仍然可能：
-
-- 创建近义标签
-- 改变标签粒度
-- 用不同命名重复表达同一类概念
-
-因此“给出已有标签列表”只能降低漂移概率，不能替代系统级校验。
-
----
-
-## 5. 记忆写入路径
-
-### 5.1 自动写入：以 `turn_end` 为主入口
-
-自动写入的主触发点应为 `turn_end`。
-
-原因：
-
-1. 每轮结束时对话信息最完整。
-2. 不依赖前端是否成功发送 `session_close`。
-3. 更容易做增量处理与失败重试。
-
-推荐流程：
-
-1. `turn_end` 触发 memory 写入任务。
-2. 任务被投递到后台异步队列。
-3. worker 提取本轮新增上下文，判断是否存在值得保存的信息。
-4. memory agent 选择 `top_tag`。
-5. 根据 `top_tag` 注入候选 `sub_tag` 列表，由 memory agent 选择或提议新增。
-6. 系统列出候选已有记忆，memory agent 决定：
-   - 新增
-   - 更新
-   - 合并
-   - 标记旧记忆失效
-7. backend 落库。
-
-### 5.2 `session_close`：补充 flush，不是唯一入口
-
-`session_close` 预期由前端触发，例如关闭对话标签页时发送。
-
-这个触发器是合理的，但不可靠到足以承担唯一职责，因为可能出现：
-
-- 页面直接关闭
-- 进程崩溃
-- 网络中断
-- 前端未成功上报 close 事件
-
-因此 `session_close` 应主要用于：
-
-- flush 队列
-- 补做最后一次总结
-- 汇总尚未处理的候选记忆
-
-### 5.3 显式写入：`add_memory` 工具只负责入队
-
-主 Agent 可以暴露 `add_memory` 工具，但它的职责应尽量简单：
-
-1. 接收需要保存的内容或上下文定位信息。
-2. 构造 memory 写入任务。
-3. 将任务放入异步队列。
-4. 立即返回已接收状态。
-
-不推荐在该工具中同步执行：
-
-- LLM 分析
-- 标签选择
-- 查重
-- 数据库写入
-
-因为当前主 Agent 的工具执行链是同步的，这些操作会直接阻塞主对话。
-
-### 5.4 队列与后台 worker 要求
-
-异步入队不是简单 `put()` 即可，还需要：
-
-1. `task_id`：任务唯一标识。
-2. `dedupe_key`：避免重复写入。
-3. 重试策略：处理失败时可重试。
-4. 死信处理：多次失败后可追踪。
-5. 观测性：记录 enqueue、开始处理、成功、失败、失败原因。
+    models.py
+    repository.py
+    sqlite_repository.py
+    json_parser.py
+    prompting.py
+    policy.py
+    tag_service.py
+    write_pipeline.py
+    worker.py
+    recall_service.py
+    service.py
+    hooks.py
+    tools.py
+    bootstrap.py
+    compat.py
+```
 
 ---
 
-## 6. 记忆召回路径
+## 3. 推荐入口
 
-### 6.1 触发时机：`turn_start`
+新代码建议优先从以下模块导入：
 
-召回应在 `turn_start` 执行，使主 Agent 在发起本轮 `llm_request` 前拿到相关记忆。
+### 3.1 构建与挂载
 
-推荐流程：
+```python
+from memory.bootstrap import build_memory_service, attach_memory_to_bus
+```
 
-1. 读取当前用户输入。
-2. memory agent 基于用户输入、`top_tag` 列表和 always memory 上下文判断是否需要召回。
-3. 若需要，返回候选 `top_tag` 列表。
-4. 根据候选 `top_tag` 注入对应 `sub_tag` 列表。
-5. memory agent 调用 `list_memory` 或等价接口，先看 `summary` 做筛选与排序。
-6. 只选择 top-k 记忆的 `content` 注入给主 Agent。
+用途：
 
-### 6.2 粗筛 + 精排
+- 创建 `MemoryService`；
+- 把 memory hooks 挂到主 `EventBus`。
 
-召回不应只依赖标签选择。
+### 3.2 主服务入口
 
-推荐分两步：
+```python
+from memory.service import MemoryService
+```
 
-1. **粗筛**：用 `top_tag` / `sub_tag` 决定候选集合。
-2. **精排**：用 `summary`、规则或向量能力对候选集合排序。
+用途：
 
-这样可以减少标签漂移对召回质量的影响。
+- 手动 enqueue / flush / recall；
+- 启动或停止后台 worker；
+- 作为对外 facade 使用。
 
-### 6.3 预算控制
+### 3.3 工具门面
 
-不要依赖“估计不会超过上下文长度”。Memory 需要明确预算，例如：
+```python
+from memory.tools import MemoryTools
+```
 
-- 最大召回条数
-- 最大召回 token 预算
-- 最大标签描述长度
-- 每个 `top_tag` 注入的最大 `sub_tag` 数量
+用途：
 
-原则是：先给 memory agent 足够做决策的摘要信息，再只把真正需要的少量 `content` 注入主 Agent。
+- 向 `ToolManager` 暴露 `add_memory` / `recall_memory` / `list_top_tags` 等工具。
 
----
+### 3.4 领域模型
 
-## 7. 召回内容如何注入主 Agent
+```python
+from memory.models import MemoryEntry, MemoryWriteTask, MemoryWriteDecision, RecallResult
+```
 
-### 7.1 默认方案：弱语义的 `system` message
+用途：
 
-自动 recall 的默认注入方式为一条**弱语义的 `system` message**。
+- 测试；
+- 底层实现；
+- 手工构造任务或结果对象。
 
-这里的“弱语义”是指：
+### 3.5 LLM 决策器
 
-- 明确声明这些内容只是历史记忆与参考上下文
-- 不是必须遵循的硬规则
-- 若与当前用户请求冲突，以当前用户本轮请求为准
-- 记忆可能过时，需要结合当前上下文判断
+```python
+from memory.policy import MemoryPolicy
+```
 
-推荐原因：
+用途：
 
-1. 与 `turn_start` 自动注入机制最匹配。
-2. 不需要伪造工具调用历史。
-3. 能明确告诉模型：这些内容来自系统整理，而不是用户当前新输入。
+- 单独测试 write / recall 的 LLM 决策；
+- 在更细粒度层面替换或定制 memory LLM 行为。
 
-### 7.2 为什么不默认注入为 `user`
+### 3.6 存储实现
 
-不建议把 recall memory 注入为 `user` message，因为这会把“历史记忆”伪装成“用户当前表达”。
+```python
+from memory.sqlite_repository import SqliteMemoryRepository
+```
 
-风险包括：
+用途：
 
-1. 污染用户真实意图。
-2. 让历史偏好看起来像当前强要求。
-3. 当前用户请求与历史记忆冲突时，模型更难判断优先级。
+- 底层存储测试；
+- 手动创建 repository。
 
-### 7.3 为什么不默认注入为 `tool`
+### 3.7 EventBus hooks
 
-`tool` message 的自然语义是“某次工具调用的返回结果”。
+```python
+from memory.hooks import register_memory_hooks
+```
 
-如果当前并没有对应的 assistant `tool_call`，直接插入 `tool` message` 会导致对话历史语义不完整。虽然可以人为伪造一组 `memory_recall` 工具调用链，但这更适合作为可选工程技巧，而不是默认设计。
+用途：
 
-### 7.4 何时使用真正的 memory 工具调用
-
-若未来主 Agent 需要主动查询记忆，可以提供真实的 `recall_memory` 工具，并通过正常的 tool-calling 流程返回结果。该场景与“系统在 `turn_start` 自动注入 recall”应视为两条不同路径。
-
----
-
-## 8. 配置建议
-
-建议在 `MemoryConfig` 或等价配置中增加如下参数：
-
-- `max_top_tags`
-- `max_sub_tags_per_top_tag`
-- `max_tag_description_length`
-- `max_memory_summary_length`
-- `max_recall_items`
-- `max_recall_token_budget`
-- `allow_top_tag_creation`
-- `allow_sub_tag_creation`
-- `memory_write_queue_size`
-- `memory_write_retry_times`
-- `memory_write_batch_size`
-- `memory_flush_on_session_close`
-
-若启用向量能力，还应补充：
-
-- embedding 模型与 provider
-- 向量索引更新策略
-- recall 精排策略
+- 不走 bootstrap 时，直接将 hooks 挂到 `EventBus`。
 
 ---
 
-## 9. V1 / V2 实施建议
+## 4. 各模块职责
 
-### V1：先做稳定可用版本
+### `models.py`
 
-1. 固定 `top_tag` 集合。
-2. `sub_tag` 允许提议新增，但必须校验后入库。
-3. `turn_end` 负责自动写入入队。
-4. `session_close` 负责 flush 和补漏。
-5. `add_memory` 工具只负责 enqueue。
-6. `turn_start` 负责 recall。
-7. recall 默认用弱语义 `system` message 注入。
-8. 优先做摘要排序，不强依赖向量检索。
+定义 memory 子系统的核心数据模型：
 
-### V2：再做增强能力
+- `TopTag`
+- `SubTag`
+- `MemoryEntry`
+- `MemoryWriteTask`
+- `SubTagProposal`
+- `MemoryWriteDecision`
+- `RecallDecision`
+- `MemoryWriteResult`
+- `RecallResult`
 
-1. 引入更完善的去重与合并策略。
-2. 引入 embedding / vector store 作为召回精排能力。
-3. 支持记忆归档、失效和压缩。
-4. 支持更精细的多 session / 多 workspace 范围控制。
-5. 视效果决定是否放开有限度的 `top_tag` 新增能力。
+### `repository.py`
+
+定义存储层协议 `MemoryRepository`。
+
+### `sqlite_repository.py`
+
+提供 SQLite 实现 `SqliteMemoryRepository`，负责：
+
+- 初始化 schema；
+- 读写 `top_tags` / `sub_tags` / `memory_entries`；
+- 按条件列出记忆；
+- 按 `dedupe_key` 查重。
+
+### `json_parser.py`
+
+从 LLM 返回中提取 JSON object，兼容：
+
+- 纯 JSON；
+- fenced JSON；
+- 混杂文本中的 JSON。
+
+### `prompting.py`
+
+负责：
+
+- write / recall 的系统提示词；
+- prompt 格式化；
+- 构造弱语义 `system` message；
+- 提取 turn excerpt。
+
+### `policy.py`
+
+`MemoryPolicy` 负责 LLM 决策：
+
+- `adecide_write(...)`
+- `adecide_recall(...)`
+
+### `tag_service.py`
+
+负责标签治理：
+
+- 校验 `top_tag`；
+- 校验 / 新建 `sub_tag`；
+- 选择默认 `top_tag`。
+
+### `write_pipeline.py`
+
+负责写入路径：
+
+- `enqueue_write(...)`
+- `process_write_task(...)`
+- `aprocess_write_task(...)`
+- 应用 `create / update / supersede / skip` 决策。
+
+### `worker.py`
+
+负责：
+
+- flush；
+- 后台 worker；
+- retry；
+- dead letters；
+- `processed_results`。
+
+### `recall_service.py`
+
+负责：
+
+- 规则召回；
+- LLM-gated recall；
+- 评分；
+- recall budget 控制。
+
+### `service.py`
+
+`MemoryService` 是对外 facade，组合：
+
+- repository
+- policy
+- tag service
+- write pipeline
+- recall service
+- worker
+
+### `hooks.py`
+
+负责注册 EventBus hooks：
+
+- `user_prompt`
+- `turn_start`
+- `turn_end`
+- `session_close`
+
+### `tools.py`
+
+`MemoryTools` 是面向工具系统的 facade。
+
+### `bootstrap.py`
+
+提供推荐接入入口：
+
+- `build_memory_service(...)`
+- `attach_memory_to_bus(...)`
+- `active_memory_runtime(...)`
 
 ---
 
-## 10. 一句话总结
+## 5. 推荐接入流程
 
-本设计将 Memory 视为一个**事件驱动、后台异步、结构化治理**的子系统：
+## 5.1 最简接入：无 LLM、规则路径
 
-- 写入以 `turn_end` 为主，`session_close` 为补充，`add_memory` 为显式入队工具；
-- 召回以 `turn_start` 为主，采用**语义降权的 `system` message**向主 Agent 提供历史参考；
-- 标签体系在 V1 中保持受控，避免 LLM 自由扩张；
-- 队列、去重、重试、预算和可观测性是实现可靠性的关键。
+```python
+from infrstructure.config import MemoryConfig
+from infrstructure.event_bus import EventBus
+from memory.bootstrap import build_memory_service, attach_memory_to_bus
+
+bus = EventBus()
+config = MemoryConfig()
+
+service = build_memory_service(
+    memory_config=config,
+    db_path="memory_workspace/memory.sqlite3",
+)
+
+attach_memory_to_bus(bus, service)
+```
+
+这时：
+
+- `turn_start` 会走规则召回；
+- `turn_end` 会 enqueue write；
+- `flush()` / `aflush()` 可手动触发写入；
+- 不会调用 LLM 决策器。
+
+---
+
+## 5.2 接入真实 LLM
+
+如果要启用真正的 LLM write / recall 决策，推荐方式是：
+
+```python
+from client.litellm_client import LiteLLMClient
+from infrstructure.config import MemoryConfig
+from infrstructure.event_bus import EventBus
+from memory.bootstrap import build_memory_service, attach_memory_to_bus
+
+main_bus = EventBus()
+memory_bus = EventBus()
+
+memory_client = LiteLLMClient(
+    memory_bus,
+    model="deepseek/deepseek-v4-flash",
+    api_key="YOUR_API_KEY",
+    base_url="YOUR_API_BASE",
+)
+
+memory_config = MemoryConfig(
+    llm_memory_manage=True,
+    rag_recall=True,
+    memory_manage_model="deepseek/deepseek-v4-flash",
+)
+
+service = build_memory_service(
+    memory_config=memory_config,
+    db_path="memory_workspace/memory.sqlite3",
+    llm_client=memory_client,
+)
+
+attach_memory_to_bus(main_bus, service)
+await service.start_worker()
+```
+
+说明：
+
+1. 推荐把主 Agent 的 bus 和 memory LLM 的 bus 分开；
+2. 这样 memory 决策相关的 `llm_request` / `llm_response` 事件不会混进主 agent 事件流；
+3. 如果不想分开 bus，也可以复用同一个 bus，但日志会更混杂。
+
+---
+
+## 5.3 与主 Agent 集成
+
+典型流程：
+
+```python
+from agent.agent import Agent
+from agent.runtime import create_session
+from client.litellm_client import LiteLLMClient
+from infrstructure.config import AgentConfig, MemoryConfig, ProviderConfig, ToolConfig
+from infrstructure.event_bus import EventBus
+from memory.bootstrap import build_memory_service, attach_memory_to_bus
+from tools.tool_manager import ToolManager
+
+main_bus = EventBus()
+memory_bus = EventBus()
+
+main_client = LiteLLMClient(main_bus, model="deepseek/deepseek-v4-flash", api_key="...", base_url="...")
+memory_client = LiteLLMClient(memory_bus, model="deepseek/deepseek-v4-flash", api_key="...", base_url="...")
+
+memory_service = build_memory_service(
+    memory_config=MemoryConfig(
+        llm_memory_manage=True,
+        rag_recall=True,
+        memory_manage_model="deepseek/deepseek-v4-flash",
+    ),
+    db_path="memory_workspace/memory.sqlite3",
+    llm_client=memory_client,
+)
+attach_memory_to_bus(main_bus, memory_service)
+await memory_service.start_worker()
+
+session = await create_session(workspace="test_workspace", bus=main_bus, session_id="demo-session")
+agent = Agent(
+    session_id=session.id,
+    event_bus=main_bus,
+    session=session,
+    client=main_client,
+    enabled_tools_name=[],
+    agent_config=AgentConfig(
+        default_provider=ProviderConfig(base_url="", api_key="", models=[]),
+        default_model="deepseek/deepseek-v4-flash",
+        provider=[],
+        max_step=2,
+    ),
+    tool_manager=ToolManager(ToolConfig(enabled_tools=[])),
+)
+
+session = await agent.prompt("请记住：我喜欢简短回答。")
+```
+
+在这个接入方式下：
+
+1. 第 1 轮 `turn_end` 会 enqueue 写入；
+2. worker 会异步处理写入任务；
+3. 后续用户提问如果触发 recall，`turn_start` 会自动注入弱语义 `system` message；
+4. 主 Agent 不需要修改自己的主循环。
+
+---
+
+## 5.4 启用工具方式接入
+
+如果你想把 memory 暴露给 tool system，推荐使用：
+
+```python
+from memory.tools import MemoryTools
+
+memory_tools = MemoryTools(service)
+```
+
+可用方法：
+
+- `add_memory(...)`
+- `list_top_tags()`
+- `list_tags()`
+- `list_memory(...)`
+- `list_memories(...)`
+- `recall_memory(...)`
+
+其中：
+
+- `add_memory(...)` 只入队；
+- `recall_memory(...)` 是同步规则召回，不触发 LLM gate；
+- `list_memories(...)` 是推荐的复数名；
+- `list_memory(...)` 仍保留作兼容别名。
+
+---
+
+## 6. `MemoryService` 常用 API
+
+### 入队写入
+
+```python
+result = service.enqueue_write(
+    content="用户喜欢简短回答。",
+    summary="用户偏好简短回答。",
+    top_tag="用户偏好",
+    sub_tags=["回答风格"],
+    source_session_id="s1",
+)
+```
+
+### 同步 flush
+
+```python
+results = service.flush(limit=10)
+```
+
+### 异步 flush
+
+```python
+results = await service.aflush(limit=10)
+```
+
+### 启动 / 停止 worker
+
+```python
+await service.start_worker()
+await service.stop_worker()
+```
+
+### 等待空闲
+
+```python
+idle = await service.wait_until_idle(timeout=5.0)
+```
+
+### 规则召回
+
+```python
+result = service.recall_for_prompt(
+    "How do I run unittest?",
+    top_tags=["项目上下文"],
+)
+```
+
+### LLM-gated recall
+
+```python
+result = await service.arecall_for_prompt(
+    "我之前说过项目测试怎么跑吗？",
+    session_id="s1",
+)
+```
+
+### 构造 recall 注入消息
+
+```python
+message = service.build_weak_system_message(result)
+```
+
+### 提取 turn excerpt
+
+```python
+excerpt = service.extract_turn_excerpt(session, max_messages=8)
+```
+
+---
+
+## 7. 包根导入
+
+`memory/__init__.py` 已导出常用公共 API，因此也可以这样用：
+
+```python
+from memory import (
+    MemoryService,
+    MemoryPolicy,
+    MemoryTools,
+    SqliteMemoryRepository,
+    build_memory_service,
+    attach_memory_to_bus,
+)
+```
+
+适合在业务代码里减少导入路径长度。
+
+---
+
+## 8. 真实 LLM 集成测试
+
+仓库里已经有真实 LLM 集成测试：
+
+- `test/test_memory_real_llm_integration.py`
+
+这个测试现在验证的是新的推荐接入流程：
+
+1. 用 `build_memory_service(...)` 构建 memory service；
+2. 用 `attach_memory_to_bus(...)` 挂到主 `EventBus`；
+3. 为 memory LLM 使用独立 bus；
+4. 启动 worker；
+5. 跑两轮主 Agent 对话：
+   - 第 1 轮写入记忆；
+   - 第 2 轮召回记忆；
+6. 验证弱语义 `system` message 注入成功；
+7. 验证主 Agent 的回答引用了被召回的信息。
+
+运行方式：
+
+```powershell
+$env:RUN_LIVE_LLM_TESTS = "1"
+python -m unittest test.test_memory_real_llm_integration
+Remove-Item Env:RUN_LIVE_LLM_TESTS
+```
+
+如果 `.env` 中未提供：
+
+- `DEEPSEEK_API_KEY`
+- `DEEPSEEK_API_BASE`
+
+则该测试会自动 skip。
+
+---
+
+## 9. 默认测试
+
+日常开发建议先跑：
+
+```powershell
+python -m unittest test.test_memory_v1
+python -m unittest test.test_memory_v2
+```
+
+完整回归：
+
+```powershell
+python -m unittest discover -s test
+```
+
+---
+
+## 10. 当前推荐实践
+
+### 新代码推荐用法
+
+优先使用这些模块：
+
+- `memory.bootstrap`
+- `memory.service`
+- `memory.tools`
+- `memory.models`
+- `memory.policy`
+- `memory.sqlite_repository`
+- `memory.hooks`
+
+### 不推荐再继续使用的旧模块路径
+
+以下旧兼容模块已经移除，不应再继续引用：
+
+- `memory.domain`
+- `memory.backend`
+- `memory.agent`
+- `memory.integration`
+- `memory.memory_function`
+- `memory.util`
+
+如果你在仓库外部还有历史代码，请改为新的模块路径。

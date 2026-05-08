@@ -4,50 +4,12 @@ import datetime
 import json
 import sqlite3
 from contextlib import closing
-from typing import Protocol
 
 from infrstructure.config import MemoryConfig
-from memory.domain import MemoryEntry, TopTag, SubTag, utc_now
+from memory.models import MemoryEntry, SubTag, TopTag, utc_now
 
 
-class MemoryBackend(Protocol):
-    def save(self, memory_entry: MemoryEntry) -> MemoryEntry:
-        """Save a memory entry."""
-        ...
-
-    def get(self, id: str) -> MemoryEntry | None:
-        """Get memory entries based on the context."""
-        ...
-
-    def get_by_dedupe_key(self, dedupe_key: str) -> MemoryEntry | None:
-        ...
-
-    def list_top_tags(self) -> list[TopTag]:
-        ...
-
-    def list_sub_tags(self, top_tag: str | TopTag) -> list[SubTag]:
-        ...
-
-    def add_top_tag(self, name: str, description: str) -> TopTag:
-        ...
-
-    def add_sub_tag(self, name: str, top_tag: str | TopTag, description: str) -> SubTag:
-        ...
-
-    def add_memory(self, memory_entry: MemoryEntry) -> MemoryEntry:
-        ...
-
-    def list_memory(
-            self,
-            top_tag: TopTag | str | None = None,
-            sub_tags: SubTag | str | list[SubTag | str] | None = None,
-            limit: int = 20,
-            offset: int = 0,
-            status: str = "active") -> list[MemoryEntry]:
-        ...
-
-
-class SqliteBackend:
+class SqliteMemoryRepository:
     def __init__(self, db_path, memory_config: MemoryConfig):
         self.db_path = db_path
         self.config = memory_config
@@ -265,4 +227,16 @@ class SqliteBackend:
         requested = sub_tags if isinstance(sub_tags, list) else [sub_tags]
         requested_names = {self._normalize_sub_tag(item) for item in requested}
         return [memory for memory in memories if requested_names.intersection(memory.sub_tags)]
+
+    def list_memories(
+            self, top_tag: TopTag | str | None = None,
+            sub_tags: SubTag | str | list[SubTag | str] | None = None,
+            limit: int=20,
+            offset: int=0,
+            status: str = "active") -> list[MemoryEntry]:
+        return self.list_memory(top_tag=top_tag, sub_tags=sub_tags, limit=limit, offset=offset, status=status)
+
+
+# Backward-compatible implementation name.
+SqliteBackend = SqliteMemoryRepository
 

@@ -19,16 +19,16 @@ from domain import events
 from domain.domain import LLMRequest, LLMResponse, Message, Session
 from infrstructure.config import MemoryConfig
 from infrstructure.event_bus import EventBus
-from memory.agent import MemoryAgent
-from memory.backend import SqliteBackend
-from memory.domain import (
+from memory.hooks import register_memory_hooks
+from memory.models import (
     MemoryWriteDecision,
     MemoryWriteTask,
     RecallDecision,
     SubTagProposal,
 )
-from memory.integration import register_memory_hooks
+from memory.policy import MemoryPolicy
 from memory.service import MemoryService
+from memory.sqlite_repository import SqliteMemoryRepository
 
 
 def _run(coro):
@@ -39,9 +39,9 @@ def _make_service(config_overrides: dict | None = None, *, llm_script=None):
     temp_dir = tempfile.TemporaryDirectory()
     db_path = os.path.join(temp_dir.name, "memory.sqlite3")
     config = MemoryConfig(**(config_overrides or {}))
-    backend = SqliteBackend(db_path, config)
+    backend = SqliteMemoryRepository(db_path, config)
     client = StubLLMClient(llm_script) if llm_script is not None else None
-    agent = MemoryAgent(client, config) if client is not None else None
+    agent = MemoryPolicy(client, config) if client is not None else None
     return MemoryService(backend, config, agent=agent), temp_dir, client
 
 
@@ -124,7 +124,7 @@ class MemoryAgentDecisionTests(unittest.TestCase):
             "confidence": 0.95,
             "importance": 0.8,
         }])
-        service.set_agent(MemoryAgent(client, service.config))
+        service.set_agent(MemoryPolicy(client, service.config))
 
         task = MemoryWriteTask(content="用户：现在我希望回答简洁一点。", source_session_id="s2")
         result = _run(service.aprocess_write_task(task))
@@ -158,7 +158,7 @@ class MemoryAgentDecisionTests(unittest.TestCase):
             "confidence": 0.92,
             "importance": 0.6,
         }])
-        service.set_agent(MemoryAgent(client, service.config))
+        service.set_agent(MemoryPolicy(client, service.config))
 
         task = MemoryWriteTask(content="用户：补充：也兼容 pytest。", source_session_id="s3")
         result = _run(service.aprocess_write_task(task))
@@ -181,7 +181,7 @@ class MemoryAgentDecisionTests(unittest.TestCase):
 
         # When LLM says recall=false, no memories returned even if rule-based would match.
         client = StubLLMClient([{"should_recall": False, "reason": "不相关"}])
-        service.set_agent(MemoryAgent(client, service.config))
+        service.set_agent(MemoryPolicy(client, service.config))
         result = _run(service.arecall_for_prompt("How do I run unittest?"))
         self.assertEqual(result.memories, [])
         self.assertIsNotNone(result.decision)
@@ -189,7 +189,7 @@ class MemoryAgentDecisionTests(unittest.TestCase):
 
         # When LLM says recall=true on top_tag 项目上下文, rule-based returns the memory.
         client = StubLLMClient([{"should_recall": True, "top_tags": ["项目上下文"], "reason": "相关"}])
-        service.set_agent(MemoryAgent(client, service.config))
+        service.set_agent(MemoryPolicy(client, service.config))
         result = _run(service.arecall_for_prompt("How do I run unittest?"))
         self.assertEqual(len(result.memories), 1)
         self.assertIn("unittest", result.memories[0].content)
@@ -197,7 +197,7 @@ class MemoryAgentDecisionTests(unittest.TestCase):
     def test_recall_decision_filters_unknown_top_tags(self):
         service, _tmp, _client = _make_service()
         client = StubLLMClient([{"should_recall": True, "top_tags": ["不存在的tag"], "reason": "x"}])
-        agent = MemoryAgent(client, service.config)
+        agent = MemoryPolicy(client, service.config)
         decision = _run(agent.adecide_recall(
             user_prompt="hi", top_tags=service.backend.list_top_tags(),
         ))
@@ -225,7 +225,7 @@ class MemoryAgentDecisionTests(unittest.TestCase):
             "sub_tags": ["过敏", "慢性症状"],
             "reason": "相关健康问题",
         }])
-        service.set_agent(MemoryAgent(client, service.config))
+        service.set_agent(MemoryPolicy(client, service.config))
 
         result = _run(service.arecall_for_prompt("我之前说过自己有什么健康问题吗？"))
 
@@ -237,7 +237,7 @@ class MemoryAgentDecisionTests(unittest.TestCase):
     def test_write_decision_invalid_json_returns_skip(self):
         client = StubLLMClient([LLMResponse(content="not a json at all")])
         service, _tmp, _ = _make_service()
-        service.set_agent(MemoryAgent(client, service.config))
+        service.set_agent(MemoryPolicy(client, service.config))
         task = MemoryWriteTask(content="x", source_session_id="s")
         result = _run(service.aprocess_write_task(task))
         self.assertEqual(result.action, "skipped")
@@ -246,7 +246,7 @@ class MemoryAgentDecisionTests(unittest.TestCase):
     def test_write_decision_handles_markdown_fenced_json(self):
         client = StubLLMClient([LLMResponse(content="```json\n{\"should_save\": false, \"action\": \"skip\"}\n```")])
         service, _tmp, _ = _make_service()
-        service.set_agent(MemoryAgent(client, service.config))
+        service.set_agent(MemoryPolicy(client, service.config))
         task = MemoryWriteTask(content="x", source_session_id="s")
         result = _run(service.aprocess_write_task(task))
         self.assertEqual(result.action, "skipped")
@@ -294,7 +294,7 @@ class IntegrationTests(unittest.TestCase):
         ))
         # Wire a stub agent that says recall=true.
         client = StubLLMClient([{"should_recall": True, "top_tags": ["项目上下文"], "reason": "相关"}])
-        service.set_agent(MemoryAgent(client, service.config))
+        service.set_agent(MemoryPolicy(client, service.config))
 
         bus = EventBus()
         register_memory_hooks(bus, service)

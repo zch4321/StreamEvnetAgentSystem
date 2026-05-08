@@ -1,16 +1,4 @@
-"""Wire ``MemoryService`` and ``MemoryAgent`` into the main agent's ``EventBus``.
-
-The integration deliberately follows the design captured in
-``memory/README.md``:
-
-- ``user_prompt`` -> remember the latest user prompt per session.
-- ``turn_start`` -> ask the memory agent whether to recall, run the rule-based
-  recall, and inject a *weak-semantic* ``system`` message before the upcoming
-  user message is appended by ``Agent``.
-- ``turn_end`` -> extract the just-finished turn excerpt and enqueue a memory
-  write task; the background worker / ``aflush`` decides whether to persist.
-- ``session_close`` -> flush the queue when configured.
-"""
+"""Wire ``MemoryService`` into the main agent's ``EventBus``."""
 
 from __future__ import annotations
 
@@ -32,11 +20,14 @@ from memory.service import MemoryService
 logger = logging.getLogger(__name__)
 
 
-def _preview_text(value: str, *, limit: int = 160) -> str:
+def preview_text(value: str, *, limit: int = 160) -> str:
     text = (value or "").replace("\r", " ").replace("\n", " ").strip()
     if len(text) <= limit:
         return text
     return f"{text[: limit - 3]}..."
+
+
+_preview_text = preview_text
 
 
 @dataclass
@@ -58,15 +49,7 @@ def register_memory_hooks(
     priority: int = 80,
     excerpt_max_messages: int = 8,
 ) -> MemoryHooksHandle:
-    """Register the V1 memory hooks on ``bus``.
-
-    Args:
-        bus: The agent's main event bus.
-        service: A ``MemoryService`` (with or without an attached agent).
-        priority: Hook priority forwarded to ``EventBus.hook``.
-        excerpt_max_messages: How many trailing messages from the just-ended
-            turn are forwarded to the memory write queue.
-    """
+    """Register the V1 memory hooks on ``bus``."""
     handle = MemoryHooksHandle(bus=bus)
 
     async def on_user_prompt(event: UserPromptEvent) -> UserPromptEvent:
@@ -101,7 +84,7 @@ def register_memory_hooks(
         logger.info(
             "memory integration inject_weak_message session_id=%s preview=%s",
             event.session_id,
-            _preview_text(weak_message.content),
+            preview_text(weak_message.content if isinstance(weak_message.content, str) else str(weak_message.content)),
         )
 
         new_session = event.session.model_copy(deep=True)
@@ -109,7 +92,7 @@ def register_memory_hooks(
         return event.model_copy(update={"session": new_session})
 
     async def on_turn_end(event: TurnEndEvent) -> TurnEndEvent:
-        excerpt = MemoryService.extract_turn_excerpt(
+        excerpt = service.extract_turn_excerpt(
             event.session, max_messages=excerpt_max_messages,
         )
         if excerpt.strip():
@@ -117,7 +100,7 @@ def register_memory_hooks(
                 "memory integration enqueue_write session_id=%s excerpt_len=%s excerpt=%s",
                 event.session_id,
                 len(excerpt),
-                _preview_text(excerpt),
+                preview_text(excerpt),
             )
             service.enqueue_write(
                 content=excerpt,

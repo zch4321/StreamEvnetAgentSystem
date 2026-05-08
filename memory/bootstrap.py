@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 from infrstructure.config import MemoryConfig
 from infrstructure.event_bus import EventBus
-from memory.agent import LLMClientLike, MemoryAgent
-from memory.backend import SqliteBackend
-from memory.integration import MemoryHooksHandle, register_memory_hooks
+from memory.hooks import MemoryHooksHandle, register_memory_hooks
+from memory.policy import LLMClientLike, MemoryPolicy
 from memory.service import MemoryService
+from memory.sqlite_repository import SqliteMemoryRepository
 
 
 def build_memory_service(
@@ -16,10 +18,10 @@ def build_memory_service(
     *,
     llm_client: LLMClientLike | None = None,
 ) -> MemoryService:
-    """Create a fully wired ``MemoryService`` with optional LLM agent."""
-    backend = SqliteBackend(db_path, memory_config)
-    agent = MemoryAgent(llm_client, memory_config) if llm_client is not None else None
-    return MemoryService(backend, memory_config, agent=agent)
+    """Create a fully wired ``MemoryService`` with optional LLM policy."""
+    repository = SqliteMemoryRepository(db_path, memory_config)
+    agent = MemoryPolicy(llm_client, memory_config) if llm_client is not None else None
+    return MemoryService(repository, memory_config, agent=cast(Any, agent))
 
 
 def attach_memory_to_bus(
@@ -38,18 +40,11 @@ def attach_memory_to_bus(
     )
 
 
-# ---------------------------------------------------------------- legacy
-
-async def register_memory_interceptor(main_bus: EventBus):
-    """Backward-compatible no-op kept for older callers; prefer
-    :func:`attach_memory_to_bus`.
-    """
-    return main_bus
-
-
 def active_memory_runtime(
     memory_config: MemoryConfig,
     db_path: str = "memory_workspace/memory.sqlite3",
 ) -> MemoryService:
-    """Backward-compatible builder without LLM agent."""
+    """Backward-compatible builder without LLM policy."""
     return build_memory_service(memory_config, db_path)
+
+
