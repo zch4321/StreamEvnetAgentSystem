@@ -61,9 +61,9 @@ class LiteLLMClient:
 
         args = dict(self.extra)
         args["model"] = request.model or self.model
+        args['base_url'] = request.base_url or self.base_url
+        args["api_key"] = request.api_key or self.api_key
         args['temperature'] = request.temperature
-        args['base_url'] = self.base_url
-        args["api_key"] = self.api_key
         args['stream'] = True
         args['messages'] = [message.to_message_block() for message in request.messages]
         if request.tools:
