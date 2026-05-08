@@ -9,11 +9,11 @@ from client import litellm_client
 from infrstructure.config import AgentConfig, EventLoggingConfig, LoggingConfig, ProviderConfig, SystemConfig, ToolConfig
 from infrstructure.event_bus import EventBus
 from infrstructure.logger import configure_logging
-from agent.agent import Agent
+from agent.agent_runtime import AgentRuntime
 from interceptor.event_logger import log_all_event
 from interceptor.interceptor import system_prompt_interceptor
 from tools import tool_manager, file_tools
-from agent.runtime import create_session
+from agent.session_service import create_session
 
 
 def _load_dotenv() -> None:
@@ -74,19 +74,18 @@ class SimpleTaskTest(unittest.IsolatedAsyncioTestCase):
                 base_url=os.getenv("DEEPSEEK_API_BASE")
             )
             agent_config = AgentConfig(
-                default_provider=ProviderConfig(base_url="", api_key="", models=[]),
-                default_model="deepseek/deepseek-v4-flash",
-                provider=[],
+                provider=ProviderConfig(base_url="", api_key="", models=[]),
+                model="deepseek/deepseek-v4-flash",
                 max_step=5,
             )
-            agent = Agent(
-                session_id=session_id,
+            agent = AgentRuntime(
                 event_bus=bus,
                 session=session,
                 client=client,
                 enabled_tools_name=tool_names,
-                agent_config=agent_config,
+                model=agent_config.model,
                 tool_manager=manager,
+                max_step=agent_config.max_step
             )
 
             prompt = "请总结 das_analyze 项目"

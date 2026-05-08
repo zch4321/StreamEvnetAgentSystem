@@ -28,8 +28,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from agent.agent import Agent
-from agent.runtime import create_session
+from agent.agent_runtime import AgentRuntime
+from agent.session_service import create_session
 from client.litellm_client import LiteLLMClient
 from domain import events as domain_events
 from infrstructure.config import (
@@ -221,16 +221,15 @@ class MemoryRealLLMIntegrationTest(unittest.IsolatedAsyncioTestCase):
             llm_client=memory_llm_client,
         )
 
-    def _build_main_agent(self, bus: EventBus, session, client: LiteLLMClient) -> Agent:
-        return Agent(
-            session_id=session.id,
+    def _build_main_agent(self, bus: EventBus, session, client: LiteLLMClient) -> AgentRuntime:
+        return AgentRuntime(
             event_bus=bus,
             session=session,
             client=client,
             enabled_tools_name=[],
             agent_config=AgentConfig(
-                default_provider=ProviderConfig(base_url="", api_key="", models=[]),
-                default_model=MODEL_NAME,
+                provider=ProviderConfig(base_url="", api_key="", models=[]),
+                model=MODEL_NAME,
                 provider=[],
                 max_step=2,
             ),

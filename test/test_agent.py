@@ -1,7 +1,7 @@
 import asyncio
 import unittest
 
-from agent.agent import Agent
+from agent.agent_runtime import AgentRuntime
 from domain import events
 from domain.domain import LLMResponse, Session, Tool, ToolCall, ToolCallFunction, ToolCallResult
 from infrstructure.config import AgentConfig, ProviderConfig, ToolConfig
@@ -61,19 +61,18 @@ class AgentTests(unittest.IsolatedAsyncioTestCase):
         )
 
         config = AgentConfig(
-            default_provider=ProviderConfig(base_url='', api_key='', models=[]),
-            default_model='test-model',
+            provider=ProviderConfig(base_url='', api_key='', models=[]),
+            model='test-model',
             provider=[],
             max_step=3,
         )
-        agent = Agent(
-            session_id='session-1',
+        agent = AgentRuntime(
             event_bus=bus,
             session=Session(id="test_session", workspace="test_workspace"),
             client=client,
             enabled_tools_name=['ping'],
-            agent_config=config,
             tool_manager=tool_manager,
+            model="test-model"
         )
 
         await agent.prompt('hello')
