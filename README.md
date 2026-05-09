@@ -27,14 +27,14 @@
 
 ```
 ┌────────────────────────────────────────────────────────────────┐
-│                          用户界面层                             │
+│                          interface                             │
 │         CLI (api/cli.py)          REST + SSE (api/server.py)   │
 │                                   Vue 3 Web (web/)             │
 └───────────────────────┬────────────────────────────────────────┘
                         │ ServiceRuntime
 ┌───────────────────────▼────────────────────────────────────────┐
 │                    service/service.py                          │
-│     create_session · prompt() 主循环 · cancel · close           │
+│     create_session · prompt() loop · cancel · close            │
 └──────┬───────────┬───────────────┬────────────────┬────────────┘
        │           │               │                │
   EventBus    LiteLLMClient   ToolManager    SessionRepository
@@ -42,16 +42,16 @@
   监听器）
        │
   ┌────┴──────────────────────────────────┐
-  │            Hook / Listener 层          │
-  │  system_prompt · event_logger          │
-  │  memory hooks（可选）                  │
+  │            Hook / Listener            │
+  │  system_prompt  event_logger          │
+  │  memory hooks                         │
   └───────────────────────────────────────┘
        │
   ┌────┴──────────────────────────────────┐
-  │          记忆子系统（可选）             │
-  │  MemoryService · MemoryPolicy（LLM）   │
-  │  TagService · WritePipeline · Worker   │
-  │  RecallService · SqliteRepository      │
+  │          Memory                       │
+  │  MemoryService · MemoryPolicy         │
+  │  TagService · WritePipeline · Worker  │
+  │  RecallService · SqliteRepository     │
   └───────────────────────────────────────┘
 ```
 
