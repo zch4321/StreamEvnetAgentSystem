@@ -3,26 +3,144 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import json
 import logging
 import sys
 import uuid
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
+
+import httpx
+import litellm
 
 from domain import events
 from domain.domain import Message
 from domain.llmmodel import LLMModel
 from domain.session import Session
-from infrstructure.config import Config
-from infrstructure.config_file import load_config
+from infrstructure.config import Config, ProviderConfig, SystemConfig
+from infrstructure.config_file import load_config, save_config
 from infrstructure.logger import configure_logging
 from interceptor.event_logger import log_all_event
-from service.bootstrap import ServiceRuntime, build_service_runtime
+from service.bootstrap import ServiceRuntime, build_service_runtime, ensure_system_prompt_file
+
+
+DEFAULT_CONFIG_PATH = Path("config.json")
+
+
+def _candidate_provider_types(base_url: str) -> list[str]:
+    lowered = base_url.lower()
+    candidates: list[str] = []
+    if "anthropic" in lowered:
+        candidates.append("anthropic")
+    if "openrouter" in lowered:
+        candidates.append("openrouter")
+    if "ollama" in lowered or ":11434" in lowered:
+        candidates.append("ollama")
+    if "azure" in lowered:
+        candidates.append("azure")
+    if "deepseek" in lowered:
+        candidates.append("deepseek")
+    candidates.append("openai")
+
+    deduped: list[str] = []
+    for candidate in candidates:
+        if candidate not in deduped:
+            deduped.append(candidate)
+    return deduped
+
+
+def _models_endpoint_candidates(base_url: str) -> list[str]:
+    parsed_url = httpx.URL(base_url)
+    origin = f"{parsed_url.scheme}://{parsed_url.host}"
+    if parsed_url.port:
+        origin += f":{parsed_url.port}"
+
+    path = parsed_url.path.rstrip("/")
+    candidates: list[str] = []
+
+    def add_candidate(path_value: str) -> None:
+        candidate = f"{origin}{path_value}"
+        if candidate not in candidates:
+            candidates.append(candidate)
+
+    if path:
+        if path.endswith("/models"):
+            add_candidate(path)
+        else:
+            add_candidate(f"{path}/models")
+            if not path.endswith("/v1"):
+                add_candidate(f"{path}/v1/models")
+
+    add_candidate("/v1/models")
+    add_candidate("/models")
+    return candidates
+
+
+def _parse_models_payload(payload: object) -> list[str]:
+    if isinstance(payload, dict):
+        data = payload.get("data")
+        if isinstance(data, list):
+            payload = data
+        else:
+            return []
+
+    if not isinstance(payload, list):
+        return []
+
+    models: list[str] = []
+    for item in payload:
+        if isinstance(item, dict):
+            model_name = str(item.get("id", "")).strip()
+        else:
+            model_name = str(item).strip()
+        if model_name and model_name not in models:
+            models.append(model_name)
+    return models
+
+
+def fetch_models_from_models_endpoint(base_url: str, api_key: str) -> list[str]:
+    headers = {"Authorization": f"Bearer {api_key}"}
+    for endpoint in _models_endpoint_candidates(base_url):
+        try:
+            response = httpx.get(endpoint, headers=headers, timeout=10.0)
+        except Exception:
+            continue
+        if response.status_code != 200:
+            continue
+        models = _parse_models_payload(response.json())
+        if models:
+            return models
+    return []
+
+
+def discover_models_from_base_url(base_url: str, api_key: str) -> list[str]:
+    models = fetch_models_from_models_endpoint(base_url, api_key)
+    if models:
+        return models
+
+    discovered: list[str] = []
+    for provider_type in _candidate_provider_types(base_url):
+        try:
+            models = litellm.get_valid_models(
+                check_provider_endpoint=True,
+                custom_llm_provider=provider_type,
+                api_base=base_url,
+                api_key=api_key,
+            )
+        except Exception:
+            continue
+        for model in models:
+            normalized = str(model).strip()
+            if normalized and normalized not in discovered:
+                discovered.append(normalized)
+        if discovered:
+            break
+    return discovered
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run the StreamEventAgentSystem CLI frontend.")
-    parser.add_argument("--config", required=True, help="Path to a JSON config file.")
+    parser.add_argument("--config", default=None, help="Path to a JSON config file. Defaults to ./config.json.")
     parser.add_argument("--db", default=None, help="Override persistence_config.session_db_path from the config file.")
     parser.add_argument("--session-id", default=None, help="Session id to use. Defaults to a generated id.")
     parser.add_argument("--agent", default=None, help="Agent name. Defaults to system_config.default_agent.")
@@ -34,6 +152,88 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-events", action="store_true", help="Disable backend event logging for this CLI run.")
     parser.add_argument("--list-sessions", action="store_true", help="List persisted sessions and exit.")
     return parser
+
+
+def _prompt_value(
+    prompt: str,
+    *,
+    default: str | None = None,
+    required: bool = False,
+    input_fn: Callable[[str], str] = input,
+) -> str:
+    suffix = f" [{default}]" if default else ""
+    while True:
+        value = input_fn(f"{prompt}{suffix}: ").strip()
+        if value:
+            return value
+        if default is not None:
+            return default
+        if not required:
+            return ""
+        print(f"{prompt} is required.")
+
+
+def create_config_interactively(
+    config_path: Path,
+    *,
+    input_fn: Callable[[str], str] = input,
+) -> Config:
+    print(f"Config file not found: {config_path}")
+    print("Create a new config file.")
+
+    default_system = SystemConfig()
+    provider_name = _prompt_value("Provider name", default="default", input_fn=input_fn)
+    base_url = _prompt_value("Provider base URL", required=True, input_fn=input_fn)
+    api_key = _prompt_value("Provider API key", required=True, input_fn=input_fn)
+    models = discover_models_from_base_url(base_url, api_key)
+    if models:
+        print(f"Detected {len(models)} models from provider endpoint.")
+        for index, model_name in enumerate(models, start=1):
+            print(f"  {index}. {model_name}")
+        default_model = _prompt_value("Default model", default=models[0], input_fn=input_fn)
+        if default_model not in models:
+            models.append(default_model)
+    else:
+        print("Could not detect models from provider endpoint. Falling back to manual input.")
+        model_text = _prompt_value("Model name", default=default_system.default_model, input_fn=input_fn)
+        models = [item.strip() for item in model_text.split(",") if item.strip()]
+        default_model = _prompt_value("Default model", default=models[0], input_fn=input_fn)
+    system_workspace = _prompt_value(
+        "System workspace",
+        default=str((config_path.parent / ".agent_system").resolve()),
+        input_fn=input_fn,
+    )
+
+    config = Config(
+        providers_config={
+            provider_name: ProviderConfig(
+                base_url=base_url,
+                api_key=api_key,
+                models=models,
+            )
+        },
+        system_config=SystemConfig(
+            default_model=default_model,
+            default_agent="default_agent",
+            system_workspace=system_workspace,
+        ),
+    )
+    save_config(config, config_path)
+    config = load_config(config_path)
+    ensure_system_prompt_file(config)
+    print(f"Created config file: {config_path}")
+    return config
+
+
+def load_or_create_config(config_path: Path) -> Config:
+    if not config_path.exists():
+        return create_config_interactively(config_path)
+
+    raw_data = json.loads(config_path.read_text(encoding="utf-8"))
+    config = load_config(config_path)
+    if not raw_data.get("agents_config"):
+        save_config(config, config_path)
+    return config
 
 
 def resolve_session_db_path(config: Config, config_path: Path, db_override: str | None) -> Path:
@@ -193,11 +393,9 @@ async def repl(runtime: ServiceRuntime, *, session_id: str, model: LLMModel, age
 
 async def async_main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    config_path = Path(args.config)
-    if not config_path.exists():
-        raise FileNotFoundError(f"Config file not found: {config_path}")
+    config_path = Path(args.config) if args.config else DEFAULT_CONFIG_PATH
 
-    config = load_config(config_path)
+    config = load_or_create_config(config_path)
     configure_logging(config.logging_config)
     runtime = build_service_runtime(config, db_path=resolve_session_db_path(config, config_path, args.db))
     event_logger = log_all_event(runtime.event_bus, config=config.event_logging_config) if not args.no_events else None

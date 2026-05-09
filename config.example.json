@@ -20,8 +20,35 @@
     "session_db_path": "service.sqlite3"
   },
   "providers_config": {},
-  "agents_config": {},
+  "agents_config": {
+    "default_agent": {
+      "name": "default_agent",
+      "model": "deepseek/deepseek-v4-flash",
+      "workspace": ".",
+      "enabled_tools": [
+        "read_file",
+        "list_files",
+        "patch_file",
+        "insert_file",
+        "delete_file",
+        "execute_command",
+        "read_process_output",
+        "send_input_to_process",
+        "terminate_process"
+      ]
+    }
+  },
   "tool_config": {
-    "enabled_tools": []
+    "enabled_tools": [
+      "read_file",
+      "list_files",
+      "patch_file",
+      "insert_file",
+      "delete_file",
+      "execute_command",
+      "read_process_output",
+      "send_input_to_process",
+      "terminate_process"
+    ]
   }
 }

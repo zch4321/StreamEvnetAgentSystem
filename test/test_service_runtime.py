@@ -10,7 +10,8 @@ from domain import events
 from domain.domain import LLMResponse, Message
 from domain.llmmodel import LLMModel
 from infrstructure.config import AgentConfig, Config, ProviderConfig, SystemConfig, ToolConfig
-from service.bootstrap import build_service_runtime
+from service.bootstrap import DEFAULT_SYSTEM_PROMPT, build_service_runtime
+from tools.tool_manager import available_internal_tool_names
 
 
 def _run(coro):
@@ -107,6 +108,53 @@ class ServiceRuntimeTests(unittest.TestCase):
         db_path = resolve_session_db_path(config, Path("configs/config.json"), None)
 
         self.assertEqual(db_path, Path("configs/data/service.sqlite3"))
+
+    def test_bootstrap_adds_default_agent_with_all_tools_when_missing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = Config(
+                system_config=SystemConfig(
+                    default_agent="main",
+                    default_model="demo-model",
+                    system_workspace=temp_dir,
+                )
+            )
+            runtime = build_service_runtime(
+                config,
+                db_path=Path(temp_dir) / "service.sqlite3",
+                attach_system_prompt=False,
+            )
+
+        self.assertEqual(list(runtime.config.agents_config), ["main"])
+        self.assertEqual(runtime.config.agents_config["main"].enabled_tools, available_internal_tool_names())
+
+    def test_bootstrap_resolves_relative_agent_workspace_from_system_workspace(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = Config(
+                providers_config={
+                    "default": ProviderConfig(base_url="https://example.test/v1", api_key="secret", models=["demo-model"]),
+                },
+                agents_config={
+                    "main": AgentConfig(model="demo-model", workspace="workspaces/main", enabled_tools=[]),
+                },
+                system_config=SystemConfig(default_agent="main", system_workspace=temp_dir),
+            )
+            runtime = build_service_runtime(
+                config,
+                db_path=Path(temp_dir) / "service.sqlite3",
+                attach_system_prompt=False,
+            )
+
+            self.assertEqual(runtime.config.agents_config["main"].workspace, str(Path(temp_dir) / "workspaces" / "main"))
+            self.assertEqual(runtime.service.agents["main"].workspace, str(Path(temp_dir) / "workspaces" / "main"))
+
+    def test_bootstrap_creates_default_system_prompt_file(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config = Config(system_config=SystemConfig(system_workspace=temp_dir))
+
+            build_service_runtime(config, db_path=Path(temp_dir) / "service.sqlite3")
+
+            prompt_path = Path(temp_dir) / "system_prompt.md"
+            self.assertEqual(prompt_path.read_text(encoding="utf-8"), DEFAULT_SYSTEM_PROMPT)
 
 
 if __name__ == "__main__":

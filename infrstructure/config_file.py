@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
-from infrstructure.config import Config
+from infrstructure.config import AgentConfig, Config
+from tools.tool_manager import available_internal_tool_names
 
 
 SUPPORTED_CONFIG_SUFFIXES = {".json"}
@@ -24,15 +25,34 @@ def _validate_suffix(path: Path) -> None:
 
 def config_from_dict(data: Mapping[str, Any] | Config) -> Config:
     if isinstance(data, Config):
-        return data.model_copy(deep=True)
+        return ensure_config_defaults(data)
     if not isinstance(data, Mapping):
         raise TypeError("config data must be a mapping or Config instance")
-    return Config.model_validate(dict(data))
+    return ensure_config_defaults(Config.model_validate(dict(data)))
+
+
+def ensure_config_defaults(config: Config, *, tool_names: Sequence[str] | None = None) -> Config:
+    normalized = config.model_copy(deep=True)
+    if normalized.agents_config:
+        return normalized
+
+    enabled_tools = list(tool_names) if tool_names is not None else available_internal_tool_names()
+    agent_name = normalized.system_config.default_agent or "default_agent"
+    default_agent = AgentConfig(
+        name=agent_name,
+        model=normalized.system_config.default_model,
+        workspace=".",
+        enabled_tools=enabled_tools,
+    )
+    return normalized.model_copy(update={
+        "agents_config": {agent_name: default_agent},
+        "tool_config": normalized.tool_config.model_copy(update={"enabled_tools": enabled_tools}),
+    })
 
 
 def config_to_dict(config: Config | Mapping[str, Any]) -> dict[str, Any]:
     normalized = config if isinstance(config, Config) else config_from_dict(config)
-    return normalized.model_dump(mode="json", exclude_none=True)
+    return ensure_config_defaults(normalized).model_dump(mode="json", exclude_none=True)
 
 
 def load_config(path: str | Path) -> Config:

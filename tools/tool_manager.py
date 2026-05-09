@@ -5,6 +5,23 @@ from infrstructure.config import ToolConfig
 from domain.domain import Tool, ToolCallContext
 from tools.tool_schema import build_tool_from_callable
 
+
+INTERNAL_TOOL_NAMES = [
+    "read_file",
+    "list_files",
+    "patch_file",
+    "insert_file",
+    "delete_file",
+    "execute_command",
+    "read_process_output",
+    "send_input_to_process",
+    "terminate_process",
+]
+
+
+def available_internal_tool_names() -> List[str]:
+    return list(INTERNAL_TOOL_NAMES)
+
 class ToolBinding:
     def __init__(self, name:str, definition:Tool, handler:Callable[..., Any]):
         self.name = name

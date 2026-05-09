@@ -5,6 +5,7 @@ from pathlib import Path
 from domain.events import EventType
 from infrstructure.config import AgentConfig, Config, EventLoggingConfig, LoggingConfig, PersistenceConfig, ProviderConfig, ToolConfig
 from infrstructure.config_file import config_from_dict, config_to_dict, load_config, save_config
+from tools.tool_manager import available_internal_tool_names
 
 
 class ConfigFileTests(unittest.TestCase):
@@ -15,8 +16,10 @@ class ConfigFileTests(unittest.TestCase):
 
         self.assertIn("tool_config", payload)
         self.assertIn("persistence_config", payload)
-        self.assertEqual(payload["tool_config"]["enabled_tools"], [])
-        self.assertEqual(payload["agents_config"], {})
+        self.assertEqual(payload["tool_config"]["enabled_tools"], available_internal_tool_names())
+        self.assertEqual(list(payload["agents_config"]), ["default_agent"])
+        self.assertEqual(payload["agents_config"]["default_agent"]["enabled_tools"], available_internal_tool_names())
+        self.assertEqual(payload["agents_config"]["default_agent"]["workspace"], ".")
         self.assertEqual(payload["persistence_config"]["session_db_path"], "service.sqlite3")
         self.assertTrue(payload["event_logging_config"]["json_file"]["enabled"])
         self.assertEqual(payload["event_logging_config"]["json_file"]["path"], ".log/events.jsonl")
@@ -92,6 +95,14 @@ class ConfigFileTests(unittest.TestCase):
         self.assertEqual(config.tool_config.enabled_tools, ["read_file"])
         self.assertEqual(config.agents_config["main"].max_step, 100)
         self.assertIsNone(config.agents_config["main"].provider)
+
+    def test_config_from_dict_adds_default_agent_when_missing(self):
+        config = config_from_dict({"system_config": {"default_agent": "main", "default_model": "demo-model"}})
+
+        self.assertEqual(list(config.agents_config), ["main"])
+        self.assertEqual(config.agents_config["main"].model, "demo-model")
+        self.assertEqual(config.agents_config["main"].enabled_tools, available_internal_tool_names())
+        self.assertEqual(config.tool_config.enabled_tools, available_internal_tool_names())
 
     def test_json_is_the_only_supported_config_format(self):
         config = Config()
