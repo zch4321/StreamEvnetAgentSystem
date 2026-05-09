@@ -1,0 +1,10 @@
+{
+  "persistence_config": {
+    "session_db_path": "service.sqlite3"
+  },
+  "providers_config": {},
+  "agents_config": {},
+  "tool_config": {
+    "enabled_tools": []
+  }
+}
