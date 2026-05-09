@@ -48,5 +48,22 @@ class ToolManager:
             return binding.handler(**args, _tool_call_context=tool_call_context)
         return binding.handler(**args)
 
-def register_internal_tools():
-    pass
+def register_internal_tools(manager: Optional[ToolManager] = None, config: Optional[ToolConfig] = None) -> ToolManager:
+    if manager is None:
+        manager = ToolManager(config or ToolConfig())
+
+    from tools import console_tools, file_tools
+
+    for handler in (
+        file_tools.read_file,
+        file_tools.list_files,
+        file_tools.patch_file,
+        file_tools.insert_file,
+        file_tools.delete_file,
+        console_tools.execute_command,
+        console_tools.read_process_output,
+        console_tools.send_input_to_process,
+        console_tools.terminate_process,
+    ):
+        manager.add_function_tool(handler)
+    return manager

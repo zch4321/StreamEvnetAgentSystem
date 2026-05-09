@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 from domain.events import EventType
-from infrstructure.config import AgentConfig, Config, EventLoggingConfig, LoggingConfig, ProviderConfig, ToolConfig
+from infrstructure.config import AgentConfig, Config, EventLoggingConfig, LoggingConfig, PersistenceConfig, ProviderConfig, ToolConfig
 from infrstructure.config_file import config_from_dict, config_to_dict, load_config, save_config
 
 
@@ -14,8 +14,15 @@ class ConfigFileTests(unittest.TestCase):
         payload = config_to_dict(config)
 
         self.assertIn("tool_config", payload)
+        self.assertIn("persistence_config", payload)
         self.assertEqual(payload["tool_config"]["enabled_tools"], [])
         self.assertEqual(payload["agents_config"], {})
+        self.assertEqual(payload["persistence_config"]["session_db_path"], "service.sqlite3")
+        self.assertTrue(payload["event_logging_config"]["json_file"]["enabled"])
+        self.assertEqual(payload["event_logging_config"]["json_file"]["path"], ".log/events.jsonl")
+        self.assertEqual(payload["event_logging_config"]["event_enabled"], {"llm_chunk": False})
+        self.assertTrue(payload["logging_config"]["app_file"]["enabled"])
+        self.assertEqual(payload["logging_config"]["app_file"]["path"], ".log/app.log")
 
     def test_save_and_load_config_round_trips_json(self):
         config = Config(
@@ -27,6 +34,7 @@ class ConfigFileTests(unittest.TestCase):
                 ),
             ),
             tool_config=ToolConfig(enabled_tools=["read_file", "patch_file"]),
+            persistence_config=PersistenceConfig(session_db_path="data/sessions.sqlite3"),
             agents_config={
                 "main": AgentConfig(
                     provider=ProviderConfig(
@@ -52,6 +60,7 @@ class ConfigFileTests(unittest.TestCase):
         self.assertTrue(loaded.logging_config.event.should_log(EventType.user_prompt))
         self.assertEqual(loaded.logging_config.event.get_level(EventType.before_tool_call), "WARNING")
         self.assertEqual(loaded.tool_config.enabled_tools, ["read_file", "patch_file"])
+        self.assertEqual(loaded.persistence_config.session_db_path, "data/sessions.sqlite3")
         self.assertEqual(loaded.agents_config["main"].model, "demo-model")
         self.assertEqual(loaded.agents_config["main"].workspace, "D:/workspace/demo")
         self.assertEqual(loaded.agents_config["main"].provider.base_url, "https://example.test/v1")

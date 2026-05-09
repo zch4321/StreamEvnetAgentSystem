@@ -37,8 +37,8 @@ def _normalize_event_map(raw_value: Any) -> dict[str, Any]:
 
 class EventLoggingConfig(BaseModel):
     class JsonEventFileConfig(BaseModel):
-        enabled: bool = False
-        path: str | None = None
+        enabled: bool = True
+        path: str | None = ".log/events.jsonl"
         append: bool = True
         flush_each_write: bool = True
         capture_all_events: bool = True
@@ -90,14 +90,16 @@ class EventLoggingConfig(BaseModel):
     def should_persist(self, event_type: EventType) -> bool:
         if not self.json_file.is_enabled():
             return False
+        if self.event_enabled.get(event_type.value) is False:
+            return False
         if self.json_file.capture_all_events:
             return True
         return self.should_log(event_type)
 
 class LoggingConfig(BaseModel):
     class AppFileLogConfig(BaseModel):
-        enabled: bool = False
-        path: str | None = None
+        enabled: bool = True
+        path: str | None = ".log/app.log"
         append: bool = True
         level: str = "INFO"
         format: str | None = None
@@ -190,6 +192,9 @@ class MemoryConfig(BaseModel):
     memory_write_batch_size: int = 20
     memory_flush_on_session_close: bool = True
 
+class PersistenceConfig(BaseModel):
+    session_db_path: str = "service.sqlite3"
+
 class Config(BaseModel):
     event_logging_config: EventLoggingConfig = Field(default_factory=EventLoggingConfig)
     logging_config: LoggingConfig = Field(default_factory=LoggingConfig)
@@ -198,6 +203,7 @@ class Config(BaseModel):
     tool_config: ToolConfig = Field(default_factory=ToolConfig)
     system_config: SystemConfig = Field(default_factory=SystemConfig)
     memory_config: MemoryConfig = Field(default_factory=MemoryConfig)
+    persistence_config: PersistenceConfig = Field(default_factory=PersistenceConfig)
 
     @field_validator("agents_config", mode="after")
     @classmethod

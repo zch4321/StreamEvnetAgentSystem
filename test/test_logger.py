@@ -10,6 +10,20 @@ from infrstructure.logger import configure_logging, get_logger
 
 
 class LoggerConfigTests(unittest.TestCase):
+    def test_default_logging_config_writes_under_log_directory(self):
+        logging_config = LoggingConfig()
+        event_config = EventLoggingConfig()
+
+        self.assertTrue(logging_config.app_file.is_enabled())
+        self.assertEqual(logging_config.app_file.path, ".log/app.log")
+        self.assertTrue(event_config.json_file.is_enabled())
+        self.assertEqual(event_config.json_file.path, ".log/events.jsonl")
+        self.assertEqual(event_config.event_enabled, {"llm_chunk": False})
+        self.assertFalse(event_config.should_log(EventType.llm_chunk))
+        self.assertFalse(event_config.should_persist(EventType.llm_chunk))
+        self.assertTrue(event_config.should_log(EventType.user_prompt))
+        self.assertTrue(event_config.should_persist(EventType.user_prompt))
+
     def test_event_logging_config_normalizes_event_keys_and_levels(self):
         config = EventLoggingConfig(
             default_enabled=False,
@@ -36,6 +50,19 @@ class LoggerConfigTests(unittest.TestCase):
         self.assertTrue(config.json_file.is_enabled())
         self.assertTrue(config.should_persist(EventType.llm_request))
         self.assertTrue(config.should_persist(EventType.user_prompt))
+
+    def test_event_logging_config_never_persists_explicitly_disabled_events(self):
+        config = EventLoggingConfig(
+            event_enabled={EventType.llm_chunk: False},
+            json_file={
+                "enabled": True,
+                "path": "logs/events.jsonl",
+                "capture_all_events": True,
+            },
+        )
+
+        self.assertFalse(config.should_log(EventType.llm_chunk))
+        self.assertFalse(config.should_persist(EventType.llm_chunk))
 
     def test_configure_logging_writes_info_messages_to_stream(self):
         stream = io.StringIO()
@@ -67,7 +94,11 @@ class LoggerConfigTests(unittest.TestCase):
 
     def test_configure_logging_accepts_logging_config_model(self):
         stream = io.StringIO()
-        config = LoggingConfig(level="INFO", format="%(levelname)s:%(message)s")
+        config = LoggingConfig(
+            level="INFO",
+            format="%(levelname)s:%(message)s",
+            app_file={"enabled": False},
+        )
 
         configure_logging(config, stream=stream)
         get_logger("test.logger").info("configured from model")

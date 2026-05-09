@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from domain import events
-from domain.domain import LLMRequest, LLMResponse, ToolCall, ToolCallFunction, ToolCallResult
+from domain.domain import LLMRequest, LLMResponse, LLMStreamChunk, ToolCall, ToolCallFunction, ToolCallResult
 from infrstructure.config import EventLoggingConfig, LoggingConfig
 from infrstructure.event_bus import EventBus
 from infrstructure.logger import configure_logging
@@ -24,6 +24,7 @@ class EventLoggerTests(unittest.IsolatedAsyncioTestCase):
         handle = log_all_event(
             bus,
             sink=lambda event: received.append((event.event_type.value, event.session_id)),
+            config=EventLoggingConfig(json_file={"enabled": False}),
         )
         try:
             await bus.publish(events.UserPromptEvent(session_id='s1', user_prompt='hello'))
@@ -42,6 +43,7 @@ class EventLoggerTests(unittest.IsolatedAsyncioTestCase):
             bus,
             sink=lambda event: received.append(event.event_type.value),
             event_type=events.EventType.user_prompt,
+            config=EventLoggingConfig(json_file={"enabled": False}),
         )
         await bus.publish(events.LLMRequestEvent(session_id='s1', llm_request=LLMRequest()))
         await bus.publish(events.UserPromptEvent(session_id='s1', user_prompt='hello'))
@@ -66,6 +68,7 @@ class EventLoggerTests(unittest.IsolatedAsyncioTestCase):
             config=EventLoggingConfig(
                 default_enabled=False,
                 event_enabled={events.EventType.user_prompt: True},
+                json_file={"enabled": False},
             ),
         )
         try:
@@ -84,7 +87,10 @@ class EventLoggerTests(unittest.IsolatedAsyncioTestCase):
 
         handle = log_all_event(
             bus,
-            config=EventLoggingConfig(event_levels={events.EventType.before_tool_call: "DEBUG"}),
+            config=EventLoggingConfig(
+                event_levels={events.EventType.before_tool_call: "DEBUG"},
+                json_file={"enabled": False},
+            ),
         )
         try:
             await bus.publish(events.UserPromptEvent(session_id='s1', user_prompt='hello world'))
@@ -158,6 +164,30 @@ class EventLoggerTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('llm_request', records[0]['payload'])
             self.assertEqual(records[1]['payload']['user_prompt'], 'hello')
 
+    async def test_default_event_logger_skips_llm_chunk_records(self):
+        bus = EventBus()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            log_path = Path(temp_dir) / 'events.jsonl'
+            handle = log_all_event(
+                bus,
+                sink=lambda event: None,
+                config=EventLoggingConfig(json_file={'path': str(log_path)}),
+            )
+            try:
+                await bus.publish(events.LLMChunkEvent(
+                    session_id='s1',
+                    llm_request=LLMRequest(),
+                    stream_chunks=[LLMStreamChunk(id='chunk-1', content='hello', raw={})],
+                ))
+                await bus.publish(events.UserPromptEvent(session_id='s1', user_prompt='hello'))
+                await asyncio.sleep(0)
+            finally:
+                await handle.stop()
+
+            records = [json.loads(line) for line in log_path.read_text(encoding='utf-8').splitlines() if line.strip()]
+            self.assertEqual([record['event_type'] for record in records], ['user_prompt'])
+
     async def test_log_all_event_writes_only_event_names_to_application_log_file(self):
         bus = EventBus()
 
@@ -174,7 +204,7 @@ class EventLoggerTests(unittest.IsolatedAsyncioTestCase):
                 stream=io.StringIO(),
             )
 
-            handle = log_all_event(bus)
+            handle = log_all_event(bus, config=EventLoggingConfig(json_file={"enabled": False}))
             try:
                 await bus.publish(events.UserPromptEvent(session_id='s1', user_prompt='hello secret prompt'))
                 await asyncio.sleep(0)

@@ -1,4 +1,21 @@
 {
+  "logging_config": {
+    "app_file": {
+      "enabled": true,
+      "path": ".log/app.log"
+    }
+  },
+  "event_logging_config": {
+    "default_enabled": true,
+    "event_enabled": {
+      "llm_chunk": false
+    },
+    "json_file": {
+      "enabled": true,
+      "path": ".log/events.jsonl",
+      "capture_all_events": true
+    }
+  },
   "persistence_config": {
     "session_db_path": "service.sqlite3"
   },

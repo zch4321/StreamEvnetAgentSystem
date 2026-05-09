@@ -49,12 +49,49 @@ class Service:
             self.agents[agent_name] = agent
             self.agents_session[agent_name] = None
 
+    def _resolve_agent_name(self, agent_name: Optional[str] = None) -> str:
+        resolved_agent_name = agent_name or self.config.system_config.default_agent
+        if resolved_agent_name not in self.agents:
+            raise ValueError(f"Agent {resolved_agent_name} not found")
+        return resolved_agent_name
+
+    async def create_session(self, session_id: str, agent_name: Optional[str] = None) -> Session:
+        existing = self.session_repository.get(session_id)
+        if existing is not None:
+            return existing
+
+        resolved_agent_name = self._resolve_agent_name(agent_name)
+        session = Session(id=session_id, agent_name=resolved_agent_name)
+        event = events.SessionStartEvent(session_id=session.id, session=session)
+        event = await self.event_bus.publish(event)
+        session = event.session
+        self.session_repository.save(session)
+        return session
+
+    async def close_session(self, session_id: str) -> Session:
+        session = self.session_repository.get(session_id)
+        if session is None:
+            raise ValueError(f"Session {session_id} not found")
+
+        event = events.SessionCloseEvent(session_id=session.id, session=session.model_copy(deep=True))
+        event = await self.event_bus.publish(event)
+        session = event.session
+        self.session_repository.save(session, status="closed")
+
+        if session.agent_name in self.agents_session:
+            self.agents_session[session.agent_name] = None
+        return session
+
+    def list_sessions(self, *, status: Optional[str] = None, limit: int = 20, offset: int = 0):
+        return self.session_repository.list_sessions(status=status, limit=limit, offset=offset)
+
     def stop_running(self, agent_name: str):
-        session = self.agents_session[agent_name]
+        resolved_agent_name = self._resolve_agent_name(agent_name)
+        session = self.agents_session[resolved_agent_name]
         if session:
             session.run_token += 1
             self.session_repository.save(session)
-            self.agents_session[agent_name] = None
+            self.agents_session[resolved_agent_name] = None
 
     @staticmethod
     def _serialize_tool_result(result):
@@ -121,22 +158,18 @@ class Service:
             model: LLMModel,
             agent_name = None,
     ):
-        resolved_agent_name = agent_name or self.config.system_config.default_agent
         provider = self.config.providers_config.get(model.provider)
         if not provider:
             raise ValueError(f"Provider {model.provider} not found")
 
-        # todo refact session repository
         session = self.session_repository.get(session_id)
         if not session:
-            session = Session(id=session_id, messages=[], agent_name=resolved_agent_name)
-            self.session_repository.save(session)
+            session = await self.create_session(session_id, agent_name)
         else:
-            resolved_agent_name = session.agent_name or resolved_agent_name
+            resolved_agent_name = self._resolve_agent_name(session.agent_name or agent_name)
 
-        agent = self.agents.get(resolved_agent_name)
-        if not agent:
-            raise ValueError(f"Agent {resolved_agent_name} not found")
+        resolved_agent_name = self._resolve_agent_name(session.agent_name or agent_name)
+        agent = self.agents[resolved_agent_name]
 
         session.run_token += 1
         run_token = session.run_token
