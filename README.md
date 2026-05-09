@@ -9,17 +9,17 @@
 
 ## 核心特性
 
-| 模块 | 说明 |
-|---|---|
-| **Agent 循环** | 多步工具调用循环：提示词 → LLM → 工具调用（并发）→ LLM → … → 最终响应 |
-| **LLM 后端** | 基于 [LiteLLM](https://github.com/BerriAI/litellm) 流式接入，通过单一 model 字符串即可切换 DeepSeek、OpenAI、Anthropic 等主流供应商 |
-| **事件总线** | 支持优先级排序的 hook/listener 机制；hook 可在事件下发给 listener 前对其进行修改 |
-| **长期记忆** | 基于标签体系的 SQLite 存储，支持 LLM 驱动的写入决策、规则型 RAG 召回，以及弱语义 `system` 消息注入 |
-| **工具系统** | 文件编辑（1-based 行号范围、`old_text` 校验）、交互式进程管理（stdin/stdout、提示词检测） |
-| **会话持久化** | SQLite 会话快照，通过 Pydantic `model_dump()` 实现完整序列化/反序列化 |
-| **REST API** | FastAPI 服务端，同时提供阻塞式接口与 SSE 流式接口，支持取消正在执行的轮次 |
-| **Web 界面** | Vue 3 + Naive UI 聊天界面，消费 SSE 事件流 |
-| **测试覆盖** | 100+ 单元/集成测试，覆盖所有子系统 |
+| 模块           | 说明                                                                                                        |
+|--------------|-----------------------------------------------------------------------------------------------------------|
+| **Agent 循环** | 多步工具调用循环：提示词 → LLM → 工具调用（并发）→ LLM → … → 最终响应                                                             |
+| **LLM 后端**   | 基于 [LiteLLM](https://github.com/BerriAI/litellm) 流式接入，通过单一 model 字符串即可切换 DeepSeek、OpenAI、Anthropic 等主流供应商 |
+| **事件总线**     | 支持优先级排序的 hook/listener 机制；hook 可在事件下发给 listener 前对其进行修改                                                   |
+| **长期记忆**     | 基于标签体系的 SQLite 存储，支持 LLM 驱动的写入决策、规则型 RAG 召回，通过 `system` 消息注入                                              |
+| **工具系统**     | 文件编辑（1-based 行号范围、`old_text` 校验）、交互式进程管理（stdin/stdout、提示词检测）                                              |
+| **会话持久化**    | SQLite 会话快照，通过 Pydantic `model_dump()` 实现完整序列化/反序列化                                                       |
+| **REST API** | FastAPI 服务端，同时提供阻塞式接口与 SSE 流式接口，支持取消正在执行的轮次                                                               |
+| **Web 界面**   | Vue 3 + Naive UI 聊天界面，消费 SSE 事件流                                                                          |
+| **测试覆盖**     | 100+ 单元/集成测试，覆盖所有子系统                                                                                      |
 
 ---
 
