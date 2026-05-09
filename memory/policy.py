@@ -98,14 +98,14 @@ class MemoryPolicy:
         try:
             payload = extract_json_object(content)
         except Exception as exc:
-            logger.warning("memory agent returned non-JSON write decision: %r", content)
+            logger.warning("memory service returned non-JSON write decision: %r", content)
             return MemoryWriteDecision(should_save=False, action="skip", reason=f"parse_error: {exc}")
 
         normalized = self._normalize_write_payload(payload)
         try:
             decision = MemoryWriteDecision.model_validate(normalized)
             logger.info(
-                "memory agent write decision should_save=%s action=%s top_tag=%s target=%s superseded=%s reason=%s",
+                "memory service write decision should_save=%s action=%s top_tag=%s target=%s superseded=%s reason=%s",
                 decision.should_save,
                 decision.action,
                 decision.top_tag,
@@ -115,7 +115,7 @@ class MemoryPolicy:
             )
             return decision
         except Exception as exc:
-            logger.warning("memory agent write decision failed validation: %s payload=%s", exc, payload)
+            logger.warning("memory service write decision failed validation: %s payload=%s", exc, payload)
             return MemoryWriteDecision(should_save=False, action="skip", reason=f"validation_error: {exc}")
 
     @staticmethod
@@ -195,20 +195,20 @@ class MemoryPolicy:
         try:
             payload = extract_json_object(content)
         except Exception as exc:
-            logger.warning("memory agent returned non-JSON recall decision: %r", content)
+            logger.warning("memory service returned non-JSON recall decision: %r", content)
             return RecallDecision(should_recall=False, reason=f"parse_error: {exc}")
 
         try:
             decision = RecallDecision.model_validate(payload)
         except Exception as exc:
-            logger.warning("memory agent recall decision failed validation: %s payload=%s", exc, payload)
+            logger.warning("memory service recall decision failed validation: %s payload=%s", exc, payload)
             return RecallDecision(should_recall=False, reason=f"validation_error: {exc}")
 
         decision.top_tags = [name for name in decision.top_tags if name in allowed_names]
         if decision.should_recall and not decision.top_tags:
             decision.top_tags = sorted(allowed_names)
         logger.info(
-            "memory agent recall decision should_recall=%s top_tags=%s sub_tags=%s reason=%s",
+            "memory service recall decision should_recall=%s top_tags=%s sub_tags=%s reason=%s",
             decision.should_recall,
             decision.top_tags,
             decision.sub_tags,
@@ -222,7 +222,7 @@ class MemoryPolicy:
         try:
             return await self.client.generate(request, session_id=session_id)
         except Exception as exc:
-            logger.exception("memory agent LLM call failed: %s", exc)
+            logger.exception("memory service LLM call failed: %s", exc)
             return LLMResponse(content="")
 
 

@@ -46,17 +46,24 @@ def _tool_result_preview(result_content: str | None) -> tuple[int, str]:
     return len(text), _preview_text(value=text)
 
 
+def _session_summary(session: object) -> str:
+    agent_name = getattr(session, "agent_name", "<unknown>")
+    messages = getattr(session, "messages", [])
+    run_token = getattr(session, "run_token", 0)
+    return f"agent={agent_name} messages={len(messages)} run_token={run_token}"
+
+
 def _summarize_event(event: events.Event) -> str:
     if isinstance(event, events.SessionStartEvent):
-        return f"workspace={event.session.workspace} messages={len(event.session.messages)}"
+        return _session_summary(event.session)
     if isinstance(event, events.SessionCloseEvent):
-        return f"workspace={event.session.workspace} messages={len(event.session.messages)}"
+        return _session_summary(event.session)
     if isinstance(event, events.UserPromptEvent):
         return f"prompt={_preview_text(event.user_prompt)}"
     if isinstance(event, events.TurnStartEvent):
-        return f"messages={len(event.session.messages)} workspace={event.session.workspace}"
+        return _session_summary(event.session)
     if isinstance(event, events.TurnEndEvent):
-        return f"messages={len(event.session.messages)} workspace={event.session.workspace}"
+        return _session_summary(event.session)
     if isinstance(event, events.LLMRequestEvent):
         model_name = event.llm_request.model or "<default>"
         message_count = len(event.llm_request.messages)

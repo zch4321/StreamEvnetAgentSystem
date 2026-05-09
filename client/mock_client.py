@@ -9,7 +9,7 @@ Two scripting modes are supported:
 
 1. **List mode**: pass a list of ``LLMResponse`` / dict / str entries; each
    call consumes the next entry. ``dict`` entries are JSON-encoded into the
-   response ``content`` so the memory agent's JSON parsing path is exercised.
+   response ``content`` so the memory service's JSON parsing path is exercised.
 2. **Callable mode**: pass a callable ``(LLMRequest) -> LLMResponse | dict | str``
    that decides the response from the incoming request (useful for routing on
    prompt content or call index).

@@ -344,8 +344,8 @@ await service.start_worker()
 典型流程：
 
 ```python
-from agent.agent_runtime import AgentRuntime
-from agent.session_service import create_session
+from service.agent_runtime import AgentRuntime
+from service.service import create_session
 from client.litellm_client import LiteLLMClient
 from infrstructure.config import AgentConfig, MemoryConfig, ProviderConfig, ToolConfig
 from infrstructure.event_bus import EventBus

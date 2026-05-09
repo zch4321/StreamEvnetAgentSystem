@@ -10,7 +10,7 @@ from persistence.sqlite import SqliteDatabase, dumps_json, loads_json, parse_dat
 class PersistenceSqliteTests(unittest.TestCase):
     def test_database_initializes_schema_and_parent_directory(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            db_path = os.path.join(temp_dir, "nested", "agent.sqlite3")
+            db_path = os.path.join(temp_dir, "nested", "service.sqlite3")
             db = SqliteDatabase(db_path)
             db.init_schema([
                 "CREATE TABLE IF NOT EXISTS items (id TEXT PRIMARY KEY, payload TEXT NOT NULL)"

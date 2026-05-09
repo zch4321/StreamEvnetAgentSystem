@@ -4,7 +4,8 @@ import tempfile
 import unittest
 
 from domain import events
-from domain.domain import Message, Session
+from domain.domain import Message
+from domain.session import Session
 from infrstructure.event_bus import EventBus
 from persistence.session_hooks import register_session_persistence_hooks
 from persistence.session_repository import SqliteSessionRepository
@@ -18,7 +19,7 @@ class SessionPersistenceHooksTests(unittest.TestCase):
     def make_repository(self):
         temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
-        return SqliteSessionRepository(os.path.join(temp_dir.name, "agent.sqlite3"))
+        return SqliteSessionRepository(os.path.join(temp_dir.name, "service.sqlite3"))
 
     def test_session_lifecycle_events_persist_snapshot(self):
         repository = self.make_repository()
@@ -26,7 +27,7 @@ class SessionPersistenceHooksTests(unittest.TestCase):
         register_session_persistence_hooks(bus, repository)
 
         async def scenario():
-            session = Session(id="s1", workspace="/workspace")
+            session = Session(id="s1", agent_name="main")
             await bus.publish(events.SessionStartEvent(session_id="s1", session=session))
             session.messages.append(Message(role="user", content="hello"))
             await bus.publish(events.TurnEndEvent(session_id="s1", session=session))
@@ -47,7 +48,7 @@ class SessionPersistenceHooksTests(unittest.TestCase):
         async def scenario():
             await bus.publish(events.SessionStartEvent(
                 session_id="s1",
-                session=Session(id="s1", workspace="/workspace"),
+                session=Session(id="s1", agent_name="main"),
             ))
 
         _run(scenario())

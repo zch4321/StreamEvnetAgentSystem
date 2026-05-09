@@ -1,4 +1,4 @@
-"""Wire ``MemoryService`` into the main agent's ``EventBus``."""
+"""Wire ``MemoryService`` into the main service's ``EventBus``."""
 
 from __future__ import annotations
 

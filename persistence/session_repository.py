@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from contextlib import closing
 
-from domain.domain import Session
+from domain.session import Session
 from persistence.dao import SessionDao, session_dao_from_row, session_to_dao
 from persistence.sqlite import SqliteDatabase, format_datetime, utc_now
 
@@ -11,9 +11,10 @@ SESSION_SCHEMA = [
 	"""
 	CREATE TABLE IF NOT EXISTS sessions (
 		id TEXT PRIMARY KEY,
-		workspace TEXT NOT NULL,
-		env_json TEXT NOT NULL,
+		agent_name TEXT NOT NULL,
 		messages_json TEXT NOT NULL,
+		run_token INTEGER NOT NULL DEFAULT 0,
+		create_time REAL NOT NULL,
 		status TEXT NOT NULL DEFAULT 'active',
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
@@ -35,6 +36,60 @@ class SqliteSessionRepository:
 
 	def init_db(self) -> None:
 		self.db.init_schema(SESSION_SCHEMA)
+		self._ensure_current_schema()
+
+	def _ensure_current_schema(self) -> None:
+		expected_columns = {
+			"id",
+			"agent_name",
+			"messages_json",
+			"run_token",
+			"create_time",
+			"status",
+			"created_at",
+			"updated_at",
+		}
+		with closing(self._connect()) as conn:
+			columns = {row["name"] for row in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+			legacy_columns = {"workspace", "env_json"}
+			if expected_columns.issubset(columns) and columns.isdisjoint(legacy_columns):
+				return
+
+			now = format_datetime(utc_now())
+			agent_name_expr = "agent_name" if "agent_name" in columns else "'default_agent'"
+			messages_expr = "messages_json" if "messages_json" in columns else "'[]'"
+			run_token_expr = "run_token" if "run_token" in columns else "0"
+			create_time_expr = "create_time" if "create_time" in columns else "strftime('%s', 'now')"
+			status_expr = "status" if "status" in columns else "'active'"
+			created_at_expr = "created_at" if "created_at" in columns else f"'{now}'"
+			updated_at_expr = "updated_at" if "updated_at" in columns else f"'{now}'"
+
+			conn.execute("BEGIN")
+			try:
+				conn.execute("ALTER TABLE sessions RENAME TO sessions_legacy")
+				conn.execute(SESSION_SCHEMA[0])
+				conn.execute(f"""
+					INSERT INTO sessions(
+						id, agent_name, messages_json, run_token, create_time, status, created_at, updated_at
+					)
+					SELECT
+						id,
+						COALESCE(NULLIF({agent_name_expr}, ''), 'default_agent'),
+						COALESCE({messages_expr}, '[]'),
+						COALESCE({run_token_expr}, 0),
+						COALESCE({create_time_expr}, strftime('%s', 'now')),
+						COALESCE({status_expr}, 'active'),
+						COALESCE({created_at_expr}, '{now}'),
+						COALESCE({updated_at_expr}, '{now}')
+					FROM sessions_legacy
+				""")
+				conn.execute("DROP TABLE sessions_legacy")
+				for statement in SESSION_SCHEMA[1:]:
+					conn.execute(statement)
+				conn.execute("COMMIT")
+			except Exception:
+				conn.execute("ROLLBACK")
+				raise
 
 	def get_dao(self, session_id: str) -> SessionDao | None:
 		with closing(self._connect()) as conn:
@@ -62,19 +117,21 @@ class SqliteSessionRepository:
 		with closing(self._connect()) as conn:
 			conn.execute("""
 				INSERT INTO sessions(
-					id, workspace, env_json, messages_json, status, created_at, updated_at
-				) VALUES (?, ?, ?, ?, ?, ?, ?)
+					id, agent_name, messages_json, run_token, create_time, status, created_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(id) DO UPDATE SET
-					workspace = excluded.workspace,
-					env_json = excluded.env_json,
+					agent_name = excluded.agent_name,
 					messages_json = excluded.messages_json,
+					run_token = excluded.run_token,
+					create_time = excluded.create_time,
 					status = excluded.status,
 					updated_at = excluded.updated_at
 			""", (
 				dao.id,
-				dao.workspace,
-				dao.env_json,
+				dao.agent_name,
 				dao.messages_json,
+				dao.run_token,
+				dao.create_time,
 				dao.status,
 				dao.created_at,
 				dao.updated_at,

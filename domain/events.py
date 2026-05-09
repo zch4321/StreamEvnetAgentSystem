@@ -3,7 +3,8 @@ from typing import ClassVar
 
 from pydantic import BaseModel
 
-from domain.domain import LLMRequest, LLMResponse, LLMStreamChunk, ToolCall, ToolCallResult, Session
+from domain.domain import LLMRequest, LLMResponse, LLMStreamChunk, ToolCall, ToolCallResult
+from domain.session import Session
 
 class EventType(Enum):
     """

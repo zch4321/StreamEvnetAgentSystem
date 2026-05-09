@@ -19,7 +19,6 @@ def _normalize_log_level(level: str | int) -> str:
         return normalized
     raise ValueError(f"Unsupported log level: {level}")
 
-
 def _normalize_event_map(raw_value: Any) -> dict[str, Any]:
     if raw_value is None:
         return {}
@@ -35,7 +34,6 @@ def _normalize_event_map(raw_value: Any) -> dict[str, Any]:
             raise ValueError(f"Unsupported event type in logging config: {raw_key}") from exc
         normalized[event_type.value] = value
     return normalized
-
 
 class EventLoggingConfig(BaseModel):
     class JsonEventFileConfig(BaseModel):
@@ -96,7 +94,6 @@ class EventLoggingConfig(BaseModel):
             return True
         return self.should_log(event_type)
 
-
 class LoggingConfig(BaseModel):
     class AppFileLogConfig(BaseModel):
         enabled: bool = False
@@ -136,33 +133,31 @@ class LoggingConfig(BaseModel):
     def _validate_level(cls, value: str | int) -> str:
         return _normalize_log_level(value)
 
-
-
 class ProviderConfig(BaseModel):
     base_url: str
     api_key: str
     models: List[str]
 
 
-
 class AgentConfig(BaseModel):
-    default_provider: ProviderConfig
-    default_model: str
-    provider: List[ProviderConfig]
+    name: str = ""
+    provider: ProviderConfig | None = None
+    model: str
     max_step: int = 100
-    default_workspace: str = "~/.agent_workspace"
-
+    workspace: str = "~/.agent_workspace"
+    enabled_tools: List[str] = Field(default_factory=list)
 
 
 class ToolConfig(BaseModel):
-    enabled_tools: List[str]
+    enabled_tools: List[str] = Field(default_factory=list)
     safe_mode: str = "default"
-
 
 class SystemConfig(BaseModel):
     system_workspace: str = "~/.agent_system"
     system_prompt_file_name: str = "system_prompt.md"
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
+    default_model: str = "deepseek/deepseek-v4-flash"
+    default_agent: str = "default_agent"
 
 class MemoryConfig(BaseModel):
     enabled: bool = True
@@ -195,7 +190,6 @@ class MemoryConfig(BaseModel):
     memory_write_batch_size: int = 20
     memory_flush_on_session_close: bool = True
 
-
 class Config(BaseModel):
     event_logging_config: EventLoggingConfig = Field(default_factory=EventLoggingConfig)
     logging_config: LoggingConfig = Field(default_factory=LoggingConfig)
@@ -204,3 +198,11 @@ class Config(BaseModel):
     tool_config: ToolConfig = Field(default_factory=ToolConfig)
     system_config: SystemConfig = Field(default_factory=SystemConfig)
     memory_config: MemoryConfig = Field(default_factory=MemoryConfig)
+
+    @field_validator("agents_config", mode="after")
+    @classmethod
+    def _fill_agent_names(cls, value: Dict[str, AgentConfig]) -> Dict[str, AgentConfig]:
+        return {
+            key: agent_config if agent_config.name else agent_config.model_copy(update={"name": key})
+            for key, agent_config in value.items()
+        }

@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import queue
 
-from domain.domain import Message, Session
+from domain.domain import Message
+from domain.session import Session
 from infrstructure.config import MemoryConfig
 from memory.models import (
     MemoryWriteDecision,

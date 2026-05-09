@@ -56,7 +56,7 @@ class MemoryWriteTask(BaseModel):
 
 
 class SubTagProposal(BaseModel):
-    """Sub-tag a memory agent wants to associate with a memory entry.
+    """Sub-tag a memory service wants to associate with a memory entry.
 
     ``is_new=True`` means the LLM intends to create a new sub_tag; the
     service layer is still responsible for governance checks before

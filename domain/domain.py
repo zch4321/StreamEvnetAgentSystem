@@ -46,14 +46,6 @@ class Message(BaseModel):
     def from_block(payload: Dict[str, Any]) -> Message:
         return Message.model_validate(payload)
 
-
-class Session(BaseModel):
-    id: str
-    messages: List[Message] = Field(default_factory=list)
-    workspace: str
-    env: Dict[str, Any] = Field(default_factory=dict)
-
-
 class ChatCompletionMessage(Message):
     role: Literal["assistant"] = "assistant"
     content: str = ""
@@ -123,10 +115,12 @@ class Tool(BaseModel):
 class LLMRequest(BaseModel):
     messages: List[Message] = Field(default_factory=list)
     tools: List[Tool] = Field(default_factory=list)
-    model: Optional[str] = None
     temperature: float = 1
     max_tokens: Optional[int] = 128 * 1024
     metadata: Dict[str, Any] = Field(default_factory=dict)
+    model: Optional[str] = None
+    base_url: Optional[str] = None
+    api_key: Optional[str] = None
 
 
 class LLMResponse(BaseModel):
@@ -150,6 +144,4 @@ class LLMStreamChunk(BaseModel):
 
 
 # Resolve forward references
-Session.model_rebuild()
 Message.model_rebuild()
-ChatCompletionMessage.model_rebuild()

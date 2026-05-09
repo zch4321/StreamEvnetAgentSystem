@@ -4,7 +4,8 @@ import datetime
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping
 
-from domain.domain import Message, Session
+from domain.domain import Message
+from domain.session import Session
 from persistence.sqlite import dumps_json, format_datetime, loads_json, parse_datetime, row_to_dict, utc_now
 
 if TYPE_CHECKING:
@@ -75,9 +76,10 @@ class MemoryEntryDao:
 @dataclass(frozen=True)
 class SessionDao:
 	id: str
-	workspace: str
-	env_json: str
+	agent_name: str
 	messages_json: str
+	run_token: int = 0
+	create_time: float = 0.0
 	status: str = "active"
 	created_at: str = ""
 	updated_at: str = ""
@@ -86,9 +88,10 @@ class SessionDao:
 		messages = [Message.model_validate(item) for item in loads_json(self.messages_json, default=[])]
 		return Session(
 			id=self.id,
-			workspace=self.workspace,
-			env=loads_json(self.env_json, default={}),
+			agent_name=self.agent_name,
 			messages=messages,
+			run_token=int(self.run_token),
+			create_time=float(self.create_time),
 		)
 
 
@@ -167,9 +170,10 @@ def session_to_dao(
 	updated_text = updated if isinstance(updated, str) else format_datetime(updated)
 	return SessionDao(
 		id=session.id,
-		workspace=session.workspace,
-		env_json=dumps_json(session.env),
+		agent_name=session.agent_name,
 		messages_json=dumps_json([message.to_message_block() for message in session.messages]),
+		run_token=session.run_token,
+		create_time=session.create_time,
 		status=status,
 		created_at=created_text,
 		updated_at=updated_text,
@@ -180,9 +184,10 @@ def session_dao_from_row(row: Mapping[str, Any]) -> SessionDao:
 	payload = row_to_dict(row)
 	return SessionDao(
 		id=payload["id"],
-		workspace=payload["workspace"],
-		env_json=payload["env_json"],
+		agent_name=payload.get("agent_name") or "default_agent",
 		messages_json=payload["messages_json"],
+		run_token=int(payload.get("run_token") or 0),
+		create_time=float(payload.get("create_time") or 0),
 		status=payload.get("status") or "active",
 		created_at=payload.get("created_at") or "",
 		updated_at=payload.get("updated_at") or "",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from domain.domain import Message, Session
+from domain.domain import Message
+from domain.session import Session
 from memory.models import MemoryEntry, RecallResult, SubTag, TopTag
 
 

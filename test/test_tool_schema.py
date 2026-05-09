@@ -10,7 +10,7 @@ from tools.tool_schema import build_tool_from_callable, map_annotation_to_tool_t
 
 
 def sample_tool(path: str, limit: int = 10, enabled: bool = False, note: str | None = None):
-    """Summarize a file for the agent.
+    """Summarize a file for the service.
     Args:
         path: File path to inspect.
         limit: Maximum number of lines to include.
@@ -28,7 +28,7 @@ class ToolSchemaTests(unittest.TestCase):
         self.assertEqual(map_annotation_to_tool_type(dict[str, str]), 'object')
     def test_parse_tool_docstring_extracts_summary_and_parameter_descriptions(self):
         summary, param_descriptions = parse_tool_docstring(sample_tool)
-        self.assertEqual(summary, 'Summarize a file for the agent.')
+        self.assertEqual(summary, 'Summarize a file for the service.')
         self.assertEqual(param_descriptions['path'], 'File path to inspect.')
         self.assertEqual(param_descriptions['limit'], 'Maximum number of lines to include.')
         self.assertEqual(param_descriptions['enabled'], 'Whether the feature is enabled.')
@@ -37,7 +37,7 @@ class ToolSchemaTests(unittest.TestCase):
         tool = build_tool_from_callable(sample_tool)
         self.assertIsInstance(tool, Tool)
         self.assertEqual(tool.name, 'sample_tool')
-        self.assertEqual(tool.description, 'Summarize a file for the agent.')
+        self.assertEqual(tool.description, 'Summarize a file for the service.')
         self.assertEqual(
             [(parameter.name, parameter.type, parameter.required) for parameter in tool.parameters],
             [

@@ -16,7 +16,8 @@ from typing import Any
 
 from client.mock_client import StubLLMClient
 from domain import events
-from domain.domain import LLMRequest, LLMResponse, Message, Session
+from domain.domain import LLMRequest, LLMResponse, Message
+from domain.session import Session
 from infrstructure.config import MemoryConfig
 from infrstructure.event_bus import EventBus
 from memory.hooks import register_memory_hooks
@@ -112,7 +113,7 @@ class MemoryAgentDecisionTests(unittest.TestCase):
         self.assertEqual(seed.action, "created")
         old_id = seed.memory_id
 
-        # Now wire a stub agent that supersedes the old memory.
+        # Now wire a stub service that supersedes the old memory.
         client = StubLLMClient([{
             "should_save": True,
             "action": "supersede",
@@ -292,7 +293,7 @@ class IntegrationTests(unittest.TestCase):
             sub_tags=["测试"],
             dedupe_key="cmd-2",
         ))
-        # Wire a stub agent that says recall=true.
+        # Wire a stub service that says recall=true.
         client = StubLLMClient([{"should_recall": True, "top_tags": ["项目上下文"], "reason": "相关"}])
         service.set_agent(MemoryPolicy(client, service.config))
 
@@ -301,7 +302,7 @@ class IntegrationTests(unittest.TestCase):
 
         async def scenario():
             session_id = "sess-1"
-            session = Session(id=session_id, workspace="/tmp")
+            session = Session(id=session_id, agent_name="main")
             session.messages.append(Message(role="user", content="placeholder"))
 
             await bus.publish(events.UserPromptEvent(
@@ -326,7 +327,7 @@ class IntegrationTests(unittest.TestCase):
         register_memory_hooks(bus, service, excerpt_max_messages=5)
 
         async def scenario():
-            session = Session(id="sess-2", workspace="/tmp")
+            session = Session(id="sess-2", agent_name="main")
             session.messages.extend([
                 Message(role="user", content="请你记住：我喜欢简短回答。"),
                 Message(role="assistant", content="好的，已记住。"),
@@ -347,7 +348,7 @@ class IntegrationTests(unittest.TestCase):
         register_memory_hooks(bus, service)
 
         async def scenario():
-            session = Session(id="sess-3", workspace="/tmp")
+            session = Session(id="sess-3", agent_name="main")
             service.enqueue_write(content="一些内容", source_session_id="sess-3")
             await bus.publish(events.SessionCloseEvent(session_id="sess-3", session=session))
 
@@ -359,7 +360,7 @@ class IntegrationTests(unittest.TestCase):
 
 class ExcerptTests(unittest.TestCase):
     def test_extract_turn_excerpt_returns_user_and_following(self):
-        session = Session(id="x", workspace="/tmp")
+        session = Session(id="x", agent_name="main")
         session.messages.extend([
             Message(role="system", content="sys"),
             Message(role="user", content="first"),
